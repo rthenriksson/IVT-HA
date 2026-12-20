@@ -111,6 +111,13 @@ input_number:
     max: 6
     step: 1
     mode: box
+  vp_vv_min_tank:             # förslag 40
+    name: VP varmvatten lägsta tanktemp
+    min: 30
+    max: 50
+    step: 1
+    unit_of_measurement: "°C"
+    mode: box
   vp_eltillskott_min_ute:     # förslag -5
     name: VP blockera eltillskott ned till utetemp
     min: -20
@@ -288,6 +295,13 @@ automation:
           - input_number.vp_dyr_sankning
           - input_number.vp_forvarm_hojning
         id: styr
+      - trigger: numeric_state                  # varmvattenskydd
+        entity_id: sensor.boiler_dhw_curtemp
+        below: input_number.vp_vv_min_tank
+        id: styr
+      - trigger: state
+        entity_id: input_number.vp_vv_min_tank
+        id: styr
       - trigger: state
         entity_id: input_boolean.vp_prisstyrning
         to: "off"
@@ -315,10 +329,13 @@ automation:
       blockera_el: >
         {{ lage == 'dyr' and not for_kallt
            and ute > states('input_number.vp_eltillskott_min_ute') | float(-5) }}
+      # Tanktemp saknas räknas som låg -> aldrig Eko+ (pumpen laddar då på vanligt sätt)
+      tank: "{{ states('sensor.boiler_dhw_curtemp') | float(0) }}"
+      tank_lag: "{{ tank < states('input_number.vp_vv_min_tank') | float(40) }}"
       vv_lage: >
         {%- if lage == 'okand' %}Eko
         {%- elif state_attr('sensor.vp_lage', 'varmvatten_billig') %}Komfort
-        {%- elif lage == 'dyr' %}Eko+
+        {%- elif lage == 'dyr' and not tank_lag %}Eko+
         {%- else %}Eko{%- endif %}
       ems_ok: "{{ states('number.thermostat_hc1_manualtemp') not in ['unavailable', 'unknown'] }}"
     conditions:
@@ -386,7 +403,9 @@ automation:
                     data:
                       name: VP prisstyrning
                       entity_id: select.thermostat_dhw_mode
-                      message: "varmvatten {{ vv_lage }} (läge {{ lage }}, pris {{ state_attr('sensor.vp_lage', 'pris') }})"
+                      message: >
+                        varmvatten {{ vv_lage }} (läge {{ lage }}, pris {{ state_attr('sensor.vp_lage', 'pris') }},
+                        tank {{ tank }} °C{{ ', tanken låg – ingen Eko+' if lage == 'dyr' and tank_lag else '' }})
 
   # ------------------------------------------------------------------
   # Övervakning
@@ -447,3 +466,33 @@ automation:
       - action: persistent_notification.dismiss
         data:
           notification_id: vp_tibber_saknas
+
+  - id: vp_varmvatten_lagt
+    alias: VP varmvatten lågt
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >
+          {{ states('sensor.boiler_dhw_curtemp') | float(99)
+             < states('input_number.vp_vv_min_tank') | float(40) - 5 }}
+        for:
+          minutes: 20
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: vp_varmvatten_lagt
+          title: Varmvattnet är lågt
+          message: >
+            Tanken har legat under {{ (states('input_number.vp_vv_min_tank') | float(40) - 5) | round(0) }} °C
+            i 20 min (nu {{ states('sensor.boiler_dhw_curtemp') }} °C, läge {{ states('select.thermostat_dhw_mode') }},
+            laddar: {{ states('binary_sensor.boiler_dhw_charging') }}).
+            Prisstyrningen hindrar inte laddning – kontrollera pumpen om den inte laddar.
+            Snabbladdning: Pump-fliken → Ladda nu.
+      - wait_for_trigger:
+          - trigger: template
+            value_template: >
+              {{ states('sensor.boiler_dhw_curtemp') | float(0)
+                 >= states('input_number.vp_vv_min_tank') | float(40) }}
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: vp_varmvatten_lagt
