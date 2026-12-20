@@ -21,6 +21,10 @@
 #    pumpen tar igen värmen) är minst Q/längd lägre. Timmarna före ett dyrt block = "forvarm" om de är minst
 #    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
 #    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
+#  - Väder (första weather-entiteten, timprognos): under "kallt ute" högst
+#    2 dyra timmar i rad, under "ingen sänkning" inga dyra timmar alls, och
+#    förvärmning när det blir minst X grader kallare inom 6 h (om priset
+#    inte ligger över snittet). Utan prognos fungerar allt som tidigare.
 #
 #  STYR (bara när VP prisstyrning aktiv = på)
 #    number.thermostat_hc1_manualtemp  rumsbörvärde (VK1 måste stå i Manuell)
@@ -115,6 +119,27 @@ input_number:
     step: 5
     unit_of_measurement: "%"
     mode: box
+  vp_kall_grans:              # förslag -5
+    name: VP kallt ute under (max 2 dyra i rad)
+    min: -25
+    max: 10
+    step: 1
+    unit_of_measurement: "°C"
+    mode: box
+  vp_ingen_sankning_under:    # förslag -15
+    name: VP ingen sänkning under utetemp
+    min: -30
+    max: 0
+    step: 1
+    unit_of_measurement: "°C"
+    mode: box
+  vp_kyla_forvarm:            # förslag 5
+    name: VP förvärm inför temperaturfall på (0 = av)
+    min: 0
+    max: 15
+    step: 1
+    unit_of_measurement: "K"
+    mode: box
   vp_aterhamtning_krav:       # förslag 10
     name: VP krav prisfall efter dyrt block
     min: 0
@@ -174,6 +199,9 @@ template:
           - input_number.vp_vv_billiga
           - input_number.vp_aterhamtning_krav
           - input_number.vp_vv_marginal
+          - input_number.vp_kall_grans
+          - input_number.vp_ingen_sankning_under
+          - input_number.vp_kyla_forvarm
     action:
       - action: tibber.get_prices
         data:
@@ -181,6 +209,24 @@ template:
           end: "{{ (today_at() + timedelta(days=2)).isoformat() }}"
         response_variable: svar
         continue_on_error: true
+      # Väderprognos per timme. Första weather-entiteten används (t.ex. Met.no).
+      - action: weather.get_forecasts
+        target:
+          entity_id: "{{ states.weather | map(attribute='entity_id') | list | first | default('weather.forecast_hem') }}"
+        data:
+          type: hourly
+        response_variable: vader
+        continue_on_error: true
+      - variables:
+          prognos: >
+            {%- set rader = ((vader.values() | list | first).forecast | default([]))
+                 if vader is defined and vader else [] %}
+            {%- set ns = namespace(l=[]) %}
+            {%- for r in rader if r.temperature is defined %}
+              {%- set ns.l = ns.l + [{'ts': (as_timestamp(r.datetime) // 3600) | int,
+                                      't': r.temperature | float(0)}] %}
+            {%- endfor %}
+            {{ ns.l }}
       # 1) Nya priser (timmedel) + tidigare sparade -> priser [{ts, p}]
       - variables:
           priser: >
@@ -212,14 +258,20 @@ template:
             {%- set fm = 1 - (states('input_number.vp_forvarm_marginal') | float(15)) / 100 %}
             {%- set vvm = 1 - (states('input_number.vp_vv_marginal') | float(20)) / 100 %}
             {%- set Q = (states('input_number.vp_aterhamtning_krav') | float(10)) / 100 %}
+            {%- set kall = states('input_number.vp_kall_grans') | float(-5) %}
+            {%- set mkall = states('input_number.vp_ingen_sankning_under') | float(-15) %}
+            {%- set X = states('input_number.vp_kyla_forvarm') | float(5) %}
+            {%- set prog = prognos if prognos is defined else [] %}
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set tp = namespace(l=[]) %}
             {%- for x in priser if x.ts - h0 >= -10 and x.ts - h0 < 48 %}
               {%- set i = x.ts - h0 %}
-              {%- set tp.l = tp.l + [{'ts': x.ts, 'h': i % 24, 'b': (i - 14) // 24, 'p': x.p}] %}
+              {%- set u = prog | selectattr('ts', 'eq', x.ts) | map(attribute='t') | list %}
+              {%- set tp.l = tp.l + [{'ts': x.ts, 'h': i % 24, 'b': (i - 14) // 24, 'p': x.p,
+                                      'ute': u[0] if u else none}] %}
             {%- endfor %}
             {%- set alla = tp.l %}
-            {%- set ns = namespace(l=[], run=0, senast=none) %}
+            {%- set ns = namespace(l=[]) %}
             {%- for t in alla %}
               {%- set dag = alla | selectattr('b', 'eq', t.b) | list %}
               {%- if dag | count < 24 %}
@@ -229,17 +281,53 @@ template:
               {%- set snitt = (dag | map(attribute='p') | sum) / (dag | count) %}
               {%- set n_dyrare = dag | selectattr('p', 'gt', t.p) | list | count %}
               {%- set n_billigare = dag | selectattr('p', 'lt', t.p) | list | count %}
-              {%- set dyr = n_dyrare < N and t.p > snitt * marg %}
-              {%- if ns.senast is not none and t.ts != ns.senast + 1 %}{%- set ns.run = 0 %}{%- endif %}
-              {%- set ns.run = ns.run + 1 if dyr else 0 %}
-              {%- if ns.run > K %}
-                {%- set dyr = false %}
-                {%- set ns.run = 0 %}
-              {%- endif %}
-              {%- set ns.senast = t.ts %}
+              {%- set dyr = n_dyrare < N and t.p > snitt * marg
+                    and (t.ute is none or t.ute >= mkall) %}
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
-                                      'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm}] %}
+                                      'ute': t.ute, 'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm}] %}
             {%- endfor %}
+            {#- Max i rad: en följd av kandidattimmar längre än K (2 när det är kallt
+                ute) kortas till de K sammanhängande timmar som är DYRAST. Resten,
+                minst en timme ifrån, prövas på nytt som egna block. #}
+            {%- set kand = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
+            {%- set q = namespace(seg=[], valda=[]) %}
+            {%- for s0 in kand if (s0 - 1) not in kand %}
+              {%- set lg = namespace(n=1) %}
+              {%- for k in range(1, 48) %}
+                {%- if (s0 + k) in kand and lg.n == k %}{%- set lg.n = k + 1 %}{%- endif %}
+              {%- endfor %}
+              {%- set q.seg = q.seg + [[s0, lg.n]] %}
+            {%- endfor %}
+            {%- for varv in range(6) %}
+              {%- set nya = namespace(seg=[]) %}
+              {%- for sg in q.seg %}
+                {%- set s0 = sg[0] %}
+                {%- set n = sg[1] %}
+                {%- set utes = ns.l | selectattr('ts', 'ge', s0) | selectattr('ts', 'lt', s0 + n)
+                                    | map(attribute='ute') | reject('none') | list %}
+                {%- set Kt = K if (not utes or utes | min >= kall) else [K, 2] | min %}
+                {%- if n <= Kt %}
+                  {%- set q.valda = q.valda + range(s0, s0 + n) | list %}
+                {%- else %}
+                  {%- set best = namespace(o=0, sum=-1) %}
+                  {%- for o in range(0, n - Kt + 1) %}
+                    {%- set sm = ns.l | selectattr('ts', 'ge', s0 + o) | selectattr('ts', 'lt', s0 + o + Kt)
+                                      | map(attribute='p') | sum %}
+                    {%- if sm > best.sum %}{%- set best.o = o %}{%- set best.sum = sm %}{%- endif %}
+                  {%- endfor %}
+                  {%- set q.valda = q.valda + range(s0 + best.o, s0 + best.o + Kt) | list %}
+                  {%- if best.o - 1 > 0 %}{%- set nya.seg = nya.seg + [[s0, best.o - 1]] %}{%- endif %}
+                  {%- set hs = s0 + best.o + Kt + 1 %}
+                  {%- if s0 + n - hs > 0 %}{%- set nya.seg = nya.seg + [[hs, s0 + n - hs]] %}{%- endif %}
+                {%- endif %}
+              {%- endfor %}
+              {%- set q.seg = nya.seg %}
+            {%- endfor %}
+            {%- set ny0 = namespace(l=[]) %}
+            {%- for t in ns.l %}
+              {%- set ny0.l = ny0.l + [dict(t, dyr=t.ts in q.valda)] %}
+            {%- endfor %}
+            {%- set ns.l = ny0.l %}
             {#- Minsta blocklängd: ett ensamt dyrt timme förlängs med den dyraste
                 grannen om den kostar högst 5 % mindre och inte slår ihop blocket
                 med ett annat block (max K i rad). Annars blir timmen normal. #}
@@ -254,7 +342,8 @@ template:
                   {%- set gx = ns.l | selectattr('ts', 'eq', g) | list %}
                   {%- set bortom = g - 1 if g < ts else g + 1 %}
                   {%- if gx and g not in bl.d and bortom not in bl.d
-                        and gx[0].p >= p * 0.95 and gx[0].p > kand.p and K >= 2 %}
+                        and gx[0].p >= p * 0.95 and gx[0].p > kand.p and K >= 2
+                        and (gx[0].ute is none or gx[0].ute >= mkall) %}
                     {%- set kand.ts = g %}
                     {%- set kand.p = gx[0].p %}
                   {%- endif %}
@@ -309,8 +398,14 @@ template:
                                       | selectattr('dyr') | list %}
               {%- set lonar_sig = kommande | count > 0 and
                     t.p <= ((kommande | map(attribute='p') | sum) / (kommande | count)) * fm %}
-              {%- set lage = 'dyr' if t.dyr else ('forvarm' if lonar_sig else 'normal') %}
-              {%- set ut.l = ut.l + [{'ts': t.ts, 'h': t.h, 'p': t.p, 'snitt': t.snitt,
+              {#- Kyla på väg: snitt kommande 6 h minst X grader kallare än nu och
+                  priset inte över snittet -> förvärm (pumpen ligger annars efter) #}
+              {%- set fram = prog | selectattr('ts', 'gt', t.ts) | selectattr('ts', 'le', t.ts + 6)
+                                  | map(attribute='t') | list %}
+              {%- set kyla = X > 0 and t.ute is not none and fram | count >= 3
+                    and (t.ute - (fram | sum) / (fram | count)) >= X and t.p <= t.snitt %}
+              {%- set lage = 'dyr' if t.dyr else ('forvarm' if lonar_sig or kyla else 'normal') %}
+              {%- set ut.l = ut.l + [{'ts': t.ts, 'h': t.h, 'p': t.p, 'snitt': t.snitt, 'ute': t.ute,
                                       'lage': lage, 'vv': t.vv}] %}
             {%- endfor %}
             {{ ut.l }}
@@ -323,6 +418,7 @@ template:
         attributes:
           uppdaterad: "{{ now().isoformat() }}"
           tibber_ok: "{{ svar is defined and svar.prices is defined and (svar.prices | count) > 0 }}"
+          vader_ok: "{{ prognos | count > 0 }}"
           plan: "{{ plan }}"
           priser: "{{ priser }}"
 

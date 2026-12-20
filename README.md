@@ -74,6 +74,9 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
 | VP varmvatten bara om billigare än snitt med | 20 % | Komfort (56 °C) ger sämre COP – lönar sig bara vid stor prisskillnad |
 | VP varmvatten lägsta tanktemp | 40 °C | Under detta aldrig Eko+ (varmvattenskydd) |
+| VP kallt ute under | −5 °C | Under detta högst 2 dyra timmar i rad |
+| VP ingen sänkning under utetemp | −15 °C | Inga dyra timmar alls |
+| VP förvärm inför temperaturfall på | 5 K | Förvärm om snittet kommande 6 h är så mycket kallare (0 = av) |
 | VP blockera eltillskott ned till utetemp | −5 °C | Under detta får elpatronen gå |
 | VP kort körning under | 10 min | Loggas som kort körning |
 | VP larm vid starter per timme över | 3 | Notis |
@@ -84,6 +87,9 @@ Entiteter från EMS-ESP som används (standardnamn):
 tidigare hämtade priser, som sparas i attributet `priser` på `sensor.vp_elplan` (överlever
 omstart). Kvartspriser räknas om till timmedel. Hämtning varje timme hh:02 samt 13:20 och 13:45.
 
+**Väder.** Timprognos från första `weather`-entiteten (t.ex. Met.no) via `weather.get_forecasts`.
+Utan prognos fungerar allt som tidigare (`vader_ok: false` på `sensor.vp_elplan`).
+
 **Tid.** Varje timme identifieras med tidsstämpel (`ts` = hela timmar sedan 1970) – inga
 problem vid midnatt eller sommartid.
 
@@ -92,7 +98,9 @@ helt känt. Ett ofullständigt (framtida) prisdygn jämförs preliminärt med de
 timmarna och räknas om när priserna kommer.
 
 **Lägen per timme**
-- `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet, högst K i rad.
+- `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet. En längre följd
+  kortas till de K sammanhängande timmar som är **dyrast** (2 när prognosen är under
+  *kallt ute*); resten prövas som egna block. Under *ingen sänkning* blir inga timmar dyra.
   En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
   inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
   radiatorer men kostar två skrivningar).
@@ -100,7 +108,9 @@ timmarna och räknas om när priserna kommer.
   behålls bara om snittpriset lika många timmar efteråt är minst *krav/längd* lägre
   (10 % → 1 h 10 %, 2 h 5 %, 3 h 3,3 %). Idé från nordpool-spot-cutoff-optimizer. Platta
   prisdygn ger därför inga dyra block alls – det är avsiktligt.
-- `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra.
+- `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra,
+  **eller** när prognosen för kommande 6 h är minst *förvärm inför temperaturfall* grader kallare
+  än nu och priset inte ligger över snittet.
 - `normal` – övrigt.
 - Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet, och bara om de ligger minst
   V % under snittet. Annars Eko hela dygnet.
