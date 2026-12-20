@@ -435,22 +435,76 @@ views:
           - type: heading
             heading: Verkningsgrad
             icon: mdi:speedometer
-          - type: gauge
-            entity: sensor.vp_cop_varme_idag
-            name: COP värme idag
-            min: 1
-            max: 5
-            needle: true
-            severity: {red: 1, yellow: 2.5, green: 3.2}
+          # Mätaren kräver ett tal – visas bara när värdet finns, annars en ruta
+          - type: conditional
             grid_options: {columns: 6}
-          - type: gauge
-            entity: sensor.vp_cop_varme_dygn
-            name: Senaste dygn
-            min: 1
-            max: 5
-            needle: true
-            severity: {red: 1, yellow: 2.5, green: 3.2}
+            conditions:
+              - condition: state
+                entity: sensor.vp_cop_varme_idag
+                state_not: unknown
+              - condition: state
+                entity: sensor.vp_cop_varme_idag
+                state_not: unavailable
+            card:
+              type: gauge
+              entity: sensor.vp_cop_varme_idag
+              name: COP värme idag
+              min: 1
+              max: 5
+              needle: true
+              severity: {red: 1, yellow: 2.5, green: 3.2}
+          - type: conditional
             grid_options: {columns: 6}
+            conditions:
+              - condition: or
+                conditions:
+                  - condition: state
+                    entity: sensor.vp_cop_varme_idag
+                    state: unknown
+                  - condition: state
+                    entity: sensor.vp_cop_varme_idag
+                    state: unavailable
+            card:
+              type: tile
+              entity: sensor.vp_cop_varme_idag
+              name: COP värme idag – väntar på 3 kWh
+              icon: mdi:timer-sand
+              color: grey
+          # Mätaren kräver ett tal – visas bara när värdet finns, annars en ruta
+          - type: conditional
+            grid_options: {columns: 6}
+            conditions:
+              - condition: state
+                entity: sensor.vp_cop_varme_dygn
+                state_not: unknown
+              - condition: state
+                entity: sensor.vp_cop_varme_dygn
+                state_not: unavailable
+            card:
+              type: gauge
+              entity: sensor.vp_cop_varme_dygn
+              name: Senaste dygn
+              min: 1
+              max: 5
+              needle: true
+              severity: {red: 1, yellow: 2.5, green: 3.2}
+          - type: conditional
+            grid_options: {columns: 6}
+            conditions:
+              - condition: or
+                conditions:
+                  - condition: state
+                    entity: sensor.vp_cop_varme_dygn
+                    state: unknown
+                  - condition: state
+                    entity: sensor.vp_cop_varme_dygn
+                    state: unavailable
+            card:
+              type: tile
+              entity: sensor.vp_cop_varme_dygn
+              name: Senaste dygn – sparas 23:59
+              icon: mdi:timer-sand
+              color: grey
           - type: tile
             entity: sensor.vp_cop_varmvatten_dygn
             name: COP varmvatten
