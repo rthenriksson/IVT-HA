@@ -1,0 +1,341 @@
+# =====================================================================
+#  VP mätning – energi per läge, faktisk kostnad och besparing
+#  Kräver vp_prisstyrning.yaml v2 (sensor.vp_lage med attributen pris/snitt)
+#  Lägg filen i /config/packages/ bredvid vp_prisstyrning.yaml.
+#  Kräver full omstart av HA (utility_meter/statistics/integration laddas
+#  inte om med "Ladda om YAML").
+#
+#  Besparing = (kWh × prisdygnets snittpris) − (kWh × timpris), dvs. vad
+#  tidsförflyttningen tjänar. Ändrad total förbrukning fångas inte här –
+#  jämför COP och kWh vid samma utetemp för det.
+# =====================================================================
+
+# 1) Kompressorns energi (kWh) från momentan effekt (W) i EMS-ESP
+sensor:
+  - platform: integration
+    source: sensor.boiler_hpcurrpower
+    name: VP kompressor energi
+    unique_id: vp_kompressor_energi
+    unit_prefix: k
+    unit_time: h
+    method: left
+    round: 3
+    max_sub_interval:
+      minutes: 5
+
+  # Medelutetemp senaste dygnet (för att jämföra COP vid samma väder)
+  - platform: statistics
+    name: VP utetemp medel 24h
+    unique_id: vp_ute_medel_24h
+    entity_id: sensor.boiler_outdoortemp
+    state_characteristic: average_linear
+    max_age:
+      hours: 24
+    sampling_size: 2000
+    precision: 1
+
+  # Kompressorstarter och gångtid ur binary_sensor.boiler_hpcompon
+  - platform: history_stats
+    name: VP starter senaste timmen
+    unique_id: vp_starter_1h
+    entity_id: binary_sensor.boiler_hpcompon
+    state: "on"
+    type: count
+    end: "{{ now() }}"
+    duration:
+      hours: 1
+  - platform: history_stats
+    name: VP starter senaste dygnet
+    unique_id: vp_starter_24h
+    entity_id: binary_sensor.boiler_hpcompon
+    state: "on"
+    type: count
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+  - platform: history_stats
+    name: VP kompressor gångtid idag
+    unique_id: vp_gangtid_idag
+    entity_id: binary_sensor.boiler_hpcompon
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+
+# Gränser för vad som räknas som avvikande
+input_number:
+  vp_kort_korning_min:        # förslag 10
+    name: VP kort körning under
+    min: 1
+    max: 30
+    step: 1
+    unit_of_measurement: min
+    mode: box
+  vp_max_starter_timme:       # förslag 3
+    name: VP larm vid starter per timme över
+    min: 1
+    max: 10
+    step: 1
+    mode: box
+
+counter:
+  vp_korta_korningar:
+    name: VP korta körningar idag
+    icon: mdi:alert-circle-outline
+
+# 2) Energi per läge (normal/förvärm/dyr), per dygn och per månad
+#    + kompressorstarter per dygn (håller koll på kortcykling)
+utility_meter:
+  vp_energi_dag:
+    source: sensor.vp_kompressor_energi
+    cycle: daily
+    tariffs: [normal, forvarm, dyr]
+  vp_energi_manad:
+    source: sensor.vp_kompressor_energi
+    cycle: monthly
+    tariffs: [normal, forvarm, dyr]
+  vp_starter_dag:
+    name: VP kompressorstarter idag        # ger sensor.vp_kompressorstarter_idag
+    source: sensor.boiler_totalcompstarts
+    cycle: daily
+  vp_besparing_dag:
+    name: VP besparing idag                # ger sensor.vp_besparing_idag
+    source: sensor.vp_besparing
+    cycle: daily
+    net_consumption: true
+  vp_besparing_manad:
+    name: VP besparing månad               # ger sensor.vp_besparing_manad
+    source: sensor.vp_besparing
+    cycle: monthly
+    net_consumption: true
+
+template:
+  # 3) Kostnad: varje timme (hh:03) läggs förra timmens kWh × pris till.
+  #    Faktisk = timpriset. Referens = prisdygnets snittpris, dvs. vad samma
+  #    energi hade kostat utan att flyttas i tid.
+  - trigger:
+      - trigger: time_pattern
+        minutes: 3
+    sensor:
+      - name: VP kostnad faktisk
+        unique_id: vp_kostnad_faktisk
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        state: >
+          {%- set e  = states('sensor.vp_kompressor_energi') | float(none) %}
+          {%- set e0 = this.attributes.energi_forra | default(none) %}
+          {%- set p0 = this.attributes.pris_forra | default(none) %}
+          {%- set f  = this.state | float(0) %}
+          {%- if e is not none and e0 is not none and p0 is not none and e >= e0 %}
+            {{ (f + (e - e0) * p0) | round(3) }}
+          {%- else %}{{ f }}{%- endif %}
+        attributes:
+          energi_forra: "{{ states('sensor.vp_kompressor_energi') | float(none) }}"
+          pris_forra: "{{ state_attr('sensor.vp_lage', 'pris') }}"
+      - name: VP kostnad referens
+        unique_id: vp_kostnad_referens
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        state: >
+          {%- set e  = states('sensor.vp_kompressor_energi') | float(none) %}
+          {%- set e0 = this.attributes.energi_forra | default(none) %}
+          {%- set p0 = this.attributes.snitt_forra | default(none) %}
+          {%- set f  = this.state | float(0) %}
+          {%- if e is not none and e0 is not none and p0 is not none and e >= e0 %}
+            {{ (f + (e - e0) * p0) | round(3) }}
+          {%- else %}{{ f }}{%- endif %}
+        attributes:
+          energi_forra: "{{ states('sensor.vp_kompressor_energi') | float(none) }}"
+          snitt_forra: "{{ state_attr('sensor.vp_lage', 'snitt') }}"
+
+  # Pumpens räknare sparas vid midnatt (och vid start om de saknas).
+  # COP = (räknare nu - räknare vid dygnets start). Hela kWh -> osäkert tidigt på dygnet.
+  - trigger:
+      - trigger: time
+        at: "00:00:00"
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/5"
+    sensor:
+      - name: VP räknare dygnsstart
+        unique_id: vp_raknare_dygnsstart
+        icon: mdi:counter
+        state: "{{ now().date() | string }}"
+        attributes:
+          datum: "{{ now().date() | string }}"
+          varme_ut: >
+            {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
+                  or not (this.attributes.varme_ut | default(none) is number) %}
+            {{ states('sensor.boiler_nrgsuppheating') | float(none) if nollstall else this.attributes.varme_ut }}
+          varme_in: >
+            {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
+                  or not (this.attributes.varme_in | default(none) is number) %}
+            {{ states('sensor.boiler_nrgconscompheating') | float(none) if nollstall else this.attributes.varme_in }}
+          vv_ut: >
+            {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
+                  or not (this.attributes.vv_ut | default(none) is number) %}
+            {{ states('sensor.boiler_dhw_nrgsupp') | float(none) if nollstall else this.attributes.vv_ut }}
+          vv_in: >
+            {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
+                  or not (this.attributes.vv_in | default(none) is number) %}
+            {{ states('sensor.boiler_dhw_nrgconscomp') | float(none) if nollstall else this.attributes.vv_in }}
+          el: >
+            {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
+                  or not (this.attributes.el | default(none) is number) %}
+            {{ states('sensor.boiler_auxelecheatnrgconstotal') | float(none) if nollstall else this.attributes.el }}
+
+  - sensor:
+      - name: VP COP värme idag
+        unique_id: vp_cop_varme_idag
+        state_class: measurement
+        state: >
+          {%- set ut = (states('sensor.boiler_nrgsuppheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_ut') | float(0))) %}
+          {%- set inn = (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) %}
+          {{ (ut / inn) | round(2) if inn >= 3 else none }}
+        attributes:
+          kwh_ut: "{{ (states('sensor.boiler_nrgsuppheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_ut') | float(0))) }}"
+          kwh_in: "{{ (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) }}"
+
+  # Dygnsvärde som sparas 23:59:50 – ett värde per dygn att jämföra över tid
+  - trigger:
+      - trigger: time
+        at: "23:59:50"
+    sensor:
+      - name: VP COP värme dygn
+        unique_id: vp_cop_varme_dygn
+        state_class: measurement
+        state: >
+          {%- set ut = (states('sensor.boiler_nrgsuppheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_ut') | float(0))) %}
+          {%- set inn = (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) %}
+          {{ (ut / inn) | round(2) if inn >= 3 else none }}
+        attributes:
+          kwh_ut: "{{ (states('sensor.boiler_nrgsuppheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_ut') | float(0))) }}"
+          kwh_in: "{{ (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) }}"
+          utetemp_medel: "{{ states('sensor.vp_utetemp_medel_24h') }}"
+          tempdiffheat: "{{ states('number.boiler_tempdiffheat') }}"
+          designtemp: "{{ states('number.thermostat_hc1_designtemp') }}"
+          offsettemp: "{{ states('number.thermostat_hc1_offsettemp') }}"
+          starter: "{{ states('sensor.vp_kompressorstarter_idag') }}"
+      - name: VP COP varmvatten dygn
+        unique_id: vp_cop_vv_dygn
+        state_class: measurement
+        state: >
+          {%- set ut = (states('sensor.boiler_dhw_nrgsupp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_ut') | float(0))) %}
+          {%- set inn = (states('sensor.boiler_dhw_nrgconscomp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_in') | float(0))) %}
+          {{ (ut / inn) | round(2) if inn >= 1 else none }}
+        attributes:
+          kwh_ut: "{{ (states('sensor.boiler_dhw_nrgsupp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_ut') | float(0))) }}"
+          kwh_in: "{{ (states('sensor.boiler_dhw_nrgconscomp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_in') | float(0))) }}"
+          vv_lage: "{{ states('select.thermostat_dhw_mode') }}"
+      - name: VP COP system dygn
+        unique_id: vp_cop_system_dygn
+        state_class: measurement
+        state: >
+          {%- set el = (states('sensor.boiler_auxelecheatnrgconstotal') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'el') | float(0))) %}
+          {%- set ut = (states('sensor.boiler_nrgsuppheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_ut') | float(0))) + (states('sensor.boiler_dhw_nrgsupp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_ut') | float(0))) + el %}
+          {%- set inn = (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) + (states('sensor.boiler_dhw_nrgconscomp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_in') | float(0))) + el %}
+          {{ (ut / inn) | round(2) if inn >= 3 else none }}
+        attributes:
+          kwh_eltillskott: "{{ (states('sensor.boiler_auxelecheatnrgconstotal') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'el') | float(0))) }}"
+          utetemp_medel: "{{ states('sensor.vp_utetemp_medel_24h') }}"
+
+  - sensor:
+      - name: VP besparing
+        unique_id: vp_besparing
+        unit_of_measurement: SEK
+        device_class: monetary
+        state_class: total
+        state: >
+          {{ (states('sensor.vp_kostnad_referens') | float(0)
+              - states('sensor.vp_kostnad_faktisk') | float(0)) | round(2) }}
+
+automation:
+  # Växla utility_meter-tariff efter aktuellt läge
+  - id: vp_matning_tariff
+    alias: VP mätning – byt tariff efter läge
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.vp_lage
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - "{{ states('sensor.vp_lage') in ['normal', 'forvarm', 'dyr'] }}"
+    actions:
+      - action: select.select_option
+        target:
+          entity_id:
+            - select.vp_energi_dag
+            - select.vp_energi_manad
+        data:
+          option: "{{ states('sensor.vp_lage') }}"
+
+  # Varje kort körning loggas i loggboken med sammanhang
+  - id: vp_kort_korning
+    alias: VP mätning – kort kompressorkörning
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.boiler_hpcompon
+        from: "on"
+        to: "off"
+    variables:
+      minuter: >
+        {{ ((trigger.to_state.last_changed - trigger.from_state.last_changed)
+            .total_seconds() / 60) | round(1) }}
+      orsak: >
+        {%- if is_state('binary_sensor.boiler_dhw_3wayvalve', 'on')
+              or is_state('binary_sensor.boiler_dhw_charging', 'on') %}varmvatten
+        {%- elif is_state('binary_sensor.boiler_hp4way', 'on') %}avfrostning
+        {%- else %}värme{%- endif %}
+    conditions:
+      - "{{ minuter < states('input_number.vp_kort_korning_min') | float(10) }}"
+    actions:
+      - action: counter.increment
+        target:
+          entity_id: counter.vp_korta_korningar
+      - action: logbook.log
+        data:
+          name: VP kompressor
+          entity_id: binary_sensor.boiler_hpcompon
+          message: >
+            kort körning {{ minuter }} min ({{ orsak }}) –
+            läge {{ states('sensor.vp_lage') }},
+            börvärde {{ states('number.thermostat_hc1_manualtemp') }} °C,
+            rum {{ states('sensor.thermostat_hc1_currtemp') }} °C,
+            ute {{ states('sensor.boiler_outdoortemp') }} °C,
+            fram {{ states('sensor.boiler_curflowtemp') }}/{{ states('sensor.thermostat_hc1_targetflowtemp') }} °C
+
+  # Notis när det blir för många starter på en timme
+  - id: vp_manga_starter
+    alias: VP mätning – många starter
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >
+          {{ states('sensor.vp_starter_senaste_timmen') | int(0)
+             > states('input_number.vp_max_starter_timme') | int(3) }}
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: vp_manga_starter
+          title: Värmepumpen startar ofta
+          message: >
+            {{ states('sensor.vp_starter_senaste_timmen') }} starter senaste timmen
+            ({{ states('sensor.vp_starter_senaste_dygnet') }} senaste dygnet).
+            Läge: {{ states('sensor.vp_lage') }}, ute {{ states('sensor.boiler_outdoortemp') }} °C,
+            fram {{ states('sensor.boiler_curflowtemp') }}/{{ states('sensor.thermostat_hc1_targetflowtemp') }} °C.
+            Se loggboken för VP kompressor.
+
+  - id: vp_nollstall_korta
+    alias: VP mätning – nollställ korta körningar
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    actions:
+      - action: counter.reset
+        target:
+          entity_id: counter.vp_korta_korningar

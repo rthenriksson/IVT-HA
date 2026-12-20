@@ -1,2 +1,163 @@
 # IVT-HA
-Ivt EMS homeassistant prisstyrning.
+
+Prisstyrning, uppföljning och instrumentpanel för en **IVT/Bosch luft/vatten-värmepump** i
+Home Assistant, via **EMS-ESP** (MQTT) och **Tibber**.
+
+Allt är vanliga HA-paket (YAML) och inbyggda kort – inga custom components, inget från HACS.
+
+```
+Tibber ──► sensor.vp_elplan ──► sensor.vp_lage ──► automation VP prisstyrning ──► EMS-ESP ──► RC100 / värmepump
+ (priser)   (plan + sparade      (läge denna       (börvärde, VV-läge,
+             priser)              timme)             elpatron)
+                                        └──► mätning: kostnad, besparing, COP, starter
+```
+
+## Innehåll
+
+| Fil | Vad |
+|---|---|
+| `packages/vp_prisstyrning.yaml` | Hjälpare, plan, läge, styrautomation, larm |
+| `packages/vp_matning.yaml` | Energi per läge, kostnad/besparing, COP per dygn, övervakning av kompressorstarter |
+| `dashboard/vp_dashboard.yaml` | Instrumentpanel "Värmepump" (Översikt, Inställningar, Uppföljning, Pump) |
+| `tests/test_vp.py` | Syntax, simulering av planlogiken och test av styrbeslut – körs utan HA |
+| `docs/pumpinstallningar.md` | Pumpens inställningar, mätvärden och planerade tester |
+| `docs/felsokning.md` | Kända fallgropar och hur de löstes |
+| `CHANGELOG.md` | Versionshistorik |
+
+## Förutsättningar
+
+| | Version / krav |
+|---|---|
+| Home Assistant | 2026.12.2 eller senare (Container/Docker fungerar) |
+| EMS-ESP | 3.8.x, MQTT discovery på, *inte* i read-only-läge |
+| Tibber | Den **inbyggda** integrationen (`tibber.get_prices`) – inte `tibber_prices` |
+| Pump | IVT/Bosch med RC100, VK1 i läge **Manuell**, väderkompenserad med rumspåverkan |
+
+Entiteter från EMS-ESP som används (standardnamn):
+`number.thermostat_hc1_manualtemp`, `sensor.thermostat_hc1_currtemp`, `select.thermostat_dhw_mode`,
+`switch.boiler_auxheateroff`, `sensor.boiler_outdoortemp`, `sensor.boiler_hpcurrpower`,
+`binary_sensor.boiler_hpcompon`, `sensor.boiler_totalcompstarts`, `sensor.boiler_nrgsuppheating`,
+`sensor.boiler_nrgconscompheating`, `sensor.boiler_dhw_nrgsupp`, `sensor.boiler_dhw_nrgconscomp`,
+`sensor.boiler_auxelecheatnrgconstotal` m.fl. (se filerna).
+
+## Installation
+
+1. `configuration.yaml`:
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+2. Kopiera `packages/*.yaml` till `/config/packages/`.
+3. Utvecklarverktyg → YAML → **Kontrollera konfiguration**, sedan **full omstart**
+   (utility_meter/statistics/integration laddas inte om med "Ladda om YAML").
+4. Ställ in hjälparna (Inställningar → Hjälpare, sök "VP") enligt tabellen nedan.
+   Nya `input_number` startar på sitt min-värde.
+5. Instrumentpanel: ny panel från grunden → Redigera → ⋮ → Rå konfigurationsredigerare →
+   klistra in `dashboard/vp_dashboard.yaml`.
+6. Gå igenom [kontrollistan](#kontroll-efter-installation) och slå sedan på **VP prisstyrning aktiv**.
+
+### Rekommenderade värden
+
+| Hjälpare | Värde | Betydelse |
+|---|---|---|
+| VP bas rumstemp | 20 °C | Normalt börvärde |
+| VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
+| VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
+| VP förvärmning höjning | 1 K | Börvärde + 1 före dyrt block |
+| VP antal dyra timmar per dygn | 3 | Per prisdygn 14–14 |
+| VP max dyra timmar i rad | 3 | Därefter minst en normal timme |
+| VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
+| VP förvärmningstimmar | 2 | Timmar före dyrt block |
+| VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
+| VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
+| VP blockera eltillskott ned till utetemp | −5 °C | Under detta får elpatronen gå |
+| VP kort körning under | 10 min | Loggas som kort körning |
+| VP larm vid starter per timme över | 3 | Notis |
+
+## Så fungerar det
+
+**Priser.** `tibber.get_prices` ger bara idag och imorgon. Varje hämtning slås därför ihop med
+tidigare hämtade priser, som sparas i attributet `priser` på `sensor.vp_elplan` (överlever
+omstart). Kvartspriser räknas om till timmedel. Hämtning varje timme hh:02 samt 13:20 och 13:45.
+
+**Tid.** Varje timme identifieras med tidsstämpel (`ts` = hela timmar sedan 1970) – inga
+problem vid midnatt eller sommartid.
+
+**Prisdygn 14:00–14:00.** Morgondagens priser publiceras ~13, så när ett prisdygn börjar är det
+helt känt. Ett ofullständigt (framtida) prisdygn jämförs preliminärt med de 24 senast kända
+timmarna och räknas om när priserna kommer.
+
+**Lägen per timme**
+- `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet, högst K i rad.
+- `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra.
+- `normal` – övrigt.
+- Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet.
+
+**Styrning** (bara när *VP prisstyrning aktiv* är på; skriver bara vid ändring, ca 4–8 ggr/dygn)
+
+| Läge | Börvärde (`manualtemp`) | Varmvatten* | Elpatron** |
+|---|---|---|---|
+| normal | bas | Eko (Komfort om VV-timme) | tillåten |
+| forvarm | bas + höjning | Eko (Komfort om VV-timme) | tillåten |
+| dyr | bas − sänkning (om rum ≥ min) | Eko+ | blockerad om ute > gräns |
+| okand (inga priser) | bas | Eko | tillåten |
+
+\* om *VP styr varmvatten* är på. \*\* om *VP blockera eltillskott* är på.
+Varje ändring loggas i loggboken med läge, pris och rumstemp.
+
+Ändra grundtemperaturen via **VP bas rumstemp** – ändras börvärdet direkt på pumpen skriver
+automationen tillbaka det inom 15 min.
+
+## Uppföljning
+
+- **Besparing** = kWh × prisdygnets snitt − kWh × timpris. Visar vad tidsförflyttningen tjänar,
+  inte ändrad total förbrukning.
+- **COP per dygn** ur pumpens egna räknare (hela kWh → ±5 % per dygn; titta på flera dygn och
+  jämför vid samma utetemp). Dygnsvärdet sparas 23:59:50 tillsammans med utetemp,
+  tempdiff, designtemp, offset och antal starter.
+- **Energi per läge** (kWh/dygn och månad), **kompressorstarter**, **korta körningar** (loggas
+  med orsak: värme/varmvatten/avfrostning) och notis vid många starter.
+
+## Felsäkerhet
+
+| Händelse | Beteende |
+|---|---|
+| EMS-ESP/MQTT borta | Inga skrivningar. Pumpen går på senast skrivna värden. Notis efter 15 min, synk direkt när kontakten är tillbaka |
+| Tibber svarar inte | Planen fortsätter på sparade priser. Saknas priser för timmen: läge `okand` → grundläge, notis efter 30 min |
+| Rumstemp saknas | Räknas som för kallt → ingen sänkning |
+| HA nere | Pumpen går på senast skrivna värden (värsta fall 1 °C lägre börvärde tills HA är tillbaka) |
+| Prisstyrningen slås av | Börvärde = bas, VV = Eko, elpatron tillåten |
+
+## Kontroll efter installation
+
+- [ ] `sensor.vp_elplan` = 34 (före ~13:20) eller 58, attribut `tibber_ok: true`
+- [ ] Attributet `priser` innehåller tal
+- [ ] `sensor.vp_lage` stämmer med planen i panelen för innevarande timme
+- [ ] Under nästa dyra timme: `manualtemp` → 19 °C och loggboksrad "VP prisstyrning: börvärde 19.0 °C …"
+- [ ] `sensor.vp_raknare_dygnsstart` har siffror i attributen
+- [ ] `sensor.vp_kostnad_faktisk`/`referens` får värden efter första hela timmen
+
+## Tester
+
+```bash
+pip install pyyaml jinja2
+python tests/test_vp.py
+```
+
+Körs automatiskt i GitHub Actions vid varje push/PR. Simuleringen kör planlogiken timme för
+timme i tre dygn för fem prisprofiler (kvartspriser, Tibbers publiceringstid, Tibber-avbrott)
+och jämför med ett facit där alla priser är kända.
+
+## Kända begränsningar
+
+- Första dygnet efter installation saknas sparade priser från dagen före → förmiddagens
+  beslut kan avvika. Därefter korrekt.
+- Rumstempskyddet har ingen hysteres: ligger rummet precis kring min-gränsen kan börvärdet
+  växla under ett dyrt block.
+- Besparingen fångar inte ändrad total förbrukning (se COP/kWh vid samma utetemp).
+- Kompressorenergi integreras från `hpcurrpower` (bara kompressorn, inte cirkulationspumpar
+  eller elpatron).
+
+## Nästa steg
+
+Se [docs/pumpinstallningar.md](docs/pumpinstallningar.md#plan).

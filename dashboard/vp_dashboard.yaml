@@ -1,0 +1,707 @@
+# =====================================================================
+#  Instrumentpanel "Värmepump" – VP prisstyrning v2   (layout 2)
+#  Bara inbyggda kort (inget från HACS).
+#  Färgschema: grön = normal, orange = förvärm, röd = dyr, blå = varmvatten
+#
+#  Installation:
+#   1. Inställningar → Instrumentpaneler → + Lägg till instrumentpanel
+#      → "Ny instrumentpanel från grunden" → namn: Värmepump, ikon mdi:heat-pump
+#   2. Öppna den → penna (Redigera) → ⋮ → "Rå konfigurationsredigerare"
+#   3. Markera allt, ersätt med hela den här filen, Spara.
+# =====================================================================
+title: Värmepump
+views:
+  # ==================================================================
+  - title: Översikt
+    path: oversikt
+    icon: mdi:heat-pump
+    type: sections
+    max_columns: 3
+    dense_section_placement: true
+    badges:
+      - type: entity
+        entity: sensor.vp_lage
+        name: Läge
+        show_name: true
+        icon: mdi:tag-text-outline
+        color: primary
+        state_content: [state, pris]
+      - type: entity
+        entity: sensor.thermostat_hc1_currtemp
+        name: Inne
+        show_name: true
+        icon: mdi:home-thermometer
+      - type: entity
+        entity: sensor.boiler_outdoortemp
+        name: Ute
+        show_name: true
+        icon: mdi:thermometer
+      - type: entity
+        entity: sensor.boiler_dhw_curtemp
+        name: Tank
+        show_name: true
+        icon: mdi:water-boiler
+        color: blue
+      - type: entity
+        entity: sensor.vp_besparing_idag
+        name: Sparat idag
+        show_name: true
+        icon: mdi:piggy-bank-outline
+        color: green
+    sections:
+      # ---------------- Status ----------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Status
+            icon: mdi:heat-pump-outline
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: number.thermostat_hc1_manualtemp
+                state: unavailable
+            card:
+              type: tile
+              entity: number.thermostat_hc1_manualtemp
+              name: EMS-ESP svarar inte – pumpen går på senaste värden
+              icon: mdi:alert-circle
+              color: red
+              vertical: false
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: sensor.vp_lage
+                state: okand
+            card:
+              type: tile
+              entity: sensor.vp_lage
+              name: Inga priser – pumpen går på basbörvärdet
+              icon: mdi:alert
+              color: amber
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set plan = state_attr('sensor.vp_elplan','plan') or [] -%}
+              {%- set nu = (as_timestamp(now()) // 3600) | int -%}
+              {%- set lage = states('sensor.vp_lage') -%}
+              {%- set namn = {'dyr':'🔴 Dyr timme – sänkt','forvarm':'🟠 Förvärmning','normal':'🟢 Normal drift','okand':'⚪ Okänt läge'} -%}
+              {%- set pris = state_attr('sensor.vp_lage','pris') -%}
+              {%- set snitt = state_attr('sensor.vp_lage','snitt') -%}
+              {%- set r = ['## ' ~ namn.get(lage, lage),
+                 ('%.2f' % pris if pris is number else '–') ~ ' kr/kWh  ·  snitt '
+                 ~ ('%.2f' % snitt if snitt is number else '–')
+                 ~ ('  ·  💧 billig VV-timme' if state_attr('sensor.vp_lage','varmvatten_billig') else '')] -%}
+              {%- set kommande = plan | selectattr('ts','gt',nu) | rejectattr('lage','eq',lage) | list -%}
+              {%- if kommande -%}
+                {%- set r = r + ['Nästa: **' ~ namn.get(kommande[0].lage, kommande[0].lage) ~ '** kl. ' ~ ('%02d:00' % kommande[0].h)] -%}
+              {%- endif -%}
+              {%- if not is_state('input_boolean.vp_prisstyrning','on') -%}
+                {%- set r = r + ['_Prisstyrningen är avstängd – planen visas men pumpen påverkas inte._'] -%}
+              {%- endif -%}
+              {{ r | join('\n\n') }}
+          - type: tile
+            entity: input_boolean.vp_prisstyrning
+            name: Prisstyrning
+            icon: mdi:cash-clock
+            color: green
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.vp_styr_varmvatten
+            name: Varmvatten
+            icon: mdi:water-boiler
+            color: blue
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.thermostat_hc1_manualtemp
+            name: Börvärde
+            icon: mdi:thermostat
+            color: deep-orange
+            grid_options: {columns: 6}
+          - type: tile
+            entity: select.thermostat_dhw_mode
+            name: VV-läge
+            icon: mdi:shower-head
+            color: blue
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.boiler_hpcompon
+            name: Kompressor
+            icon: mdi:fan
+            color: cyan
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.boiler_hpcurrpower
+            name: Effekt
+            icon: mdi:flash
+            color: amber
+            grid_options: {columns: 6}
+
+      # ---------------- Plan ----------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Kommande 24 h
+            icon: mdi:calendar-clock
+            badges:
+              - type: entity
+                entity: sensor.vp_elplan
+                show_state: true
+                icon: mdi:clock-check-outline
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set plan = state_attr('sensor.vp_elplan','plan') or [] -%}
+              {%- set nu = (as_timestamp(now()) // 3600) | int -%}
+              {%- set ikon = {'dyr':'🔴','forvarm':'🟠','normal':'🟢'} -%}
+              {%- set text = {'dyr':'dyr','forvarm':'förvärm','normal':''} -%}
+              {%- set ns = namespace(r=['| | Tid | Pris | | |', '|:-:|:--|--:|:--|:-:|']) -%}
+              {%- for p in plan if p.ts >= nu and p.ts < nu + 24 -%}
+                {%- set rad = '| %s | %02d:00 | %.2f | %s | %s |' % (ikon.get(p.lage,'⚪'), p.h, p.p, text.get(p.lage, p.lage), '💧' if p.vv else '') -%}
+                {%- set ns.r = ns.r + [rad.replace('| %02d:00 |' % p.h, '| **%02d:00** |' % p.h) if p.ts == nu else rad] -%}
+              {%- endfor -%}
+              {{ ns.r | join('\n') }}
+
+              {% if plan | count < 40 %}<small>Morgondagens priser kommer ca 13:20.</small>{% endif %}
+
+      # ---------------- Senaste dygnet ----------------
+      - type: grid
+        cards:
+          - type: heading
+            heading: Senaste dygnet
+            icon: mdi:chart-timeline-variant
+          - type: history-graph
+            hours_to_show: 24
+            entities:
+              - entity: sensor.vp_lage
+                name: Läge
+              - entity: binary_sensor.boiler_hpcompon
+                name: Kompressor
+              - entity: select.thermostat_dhw_mode
+                name: VV
+          - type: history-graph
+            title: Temperatur inne
+            hours_to_show: 24
+            entities:
+              - entity: number.thermostat_hc1_manualtemp
+                name: Börvärde
+              - entity: sensor.thermostat_hc1_currtemp
+                name: Rum
+          - type: history-graph
+            title: Framledning
+            hours_to_show: 24
+            entities:
+              - entity: sensor.boiler_curflowtemp
+                name: Ärvärde
+              - entity: sensor.thermostat_hc1_targetflowtemp
+                name: Mål
+              - entity: sensor.boiler_outdoortemp
+                name: Ute
+
+  # ==================================================================
+  - title: Inställningar
+    path: installningar
+    icon: mdi:tune-variant
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Styrning
+            icon: mdi:toggle-switch-outline
+          - type: tile
+            entity: input_boolean.vp_prisstyrning
+            name: Prisstyrning
+            icon: mdi:cash-clock
+            color: green
+            tap_action: {action: toggle}
+            grid_options: {columns: 12}
+          - type: tile
+            entity: input_boolean.vp_styr_varmvatten
+            name: Varmvatten
+            icon: mdi:water-boiler
+            color: blue
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_boolean.vp_styr_eltillskott
+            name: Blockera elpatron
+            icon: mdi:lightning-bolt-outline
+            color: amber
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: heading
+            heading: Temperaturer
+            heading_style: subtitle
+          - type: tile
+            entity: input_number.vp_bas_rumstemp
+            name: Bas · 20
+            icon: mdi:home-thermometer
+            color: deep-orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_min_rumstemp
+            name: Lägst · 19,5
+            icon: mdi:shield-home-outline
+            color: grey
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_dyr_sankning
+            name: Sänkning dyr · 1
+            icon: mdi:arrow-down-bold
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_forvarm_hojning
+            name: Förvärmning · 1
+            icon: mdi:arrow-up-bold
+            color: orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Planering
+            icon: mdi:calendar-edit
+          - type: tile
+            entity: input_number.vp_antal_dyra
+            name: Dyra tim/dygn · 3
+            icon: mdi:cash-remove
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_max_dyra_i_rad
+            name: Max i rad · 3
+            icon: mdi:format-list-numbered
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_dyr_marginal
+            name: Dyr över snitt · 10 %
+            icon: mdi:percent
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_forvarm_timmar
+            name: Förvärm tim · 2
+            icon: mdi:timer-sand
+            color: orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_forvarm_marginal
+            name: Förvärm om billigare · 15 %
+            icon: mdi:percent
+            color: orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_vv_billiga
+            name: VV-timmar · 3
+            icon: mdi:water-boiler
+            color: blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_eltillskott_min_ute
+            name: Blockera elpatron ned till · −5
+            icon: mdi:snowflake-thermometer
+            color: amber
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 12}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Övervakning
+            icon: mdi:shield-check-outline
+          - type: tile
+            entity: input_number.vp_kort_korning_min
+            name: Kort körning under · 10 min
+            icon: mdi:timer-alert-outline
+            color: purple
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_max_starter_timme
+            name: Larm starter/tim · 3
+            icon: mdi:counter
+            color: purple
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: heading
+            heading: Automationer
+            heading_style: subtitle
+          - type: entities
+            state_color: true
+            entities:
+              - entity: automation.vp_prisstyrning
+                name: Prisstyrning
+              - entity: automation.vp_ems_esp_tappad
+                name: Larm EMS-ESP
+              - entity: automation.vp_inga_priser
+                name: Larm priser
+              - entity: automation.vp_matning_byt_tariff_efter_lage
+                name: Mätning per läge
+              - entity: automation.vp_matning_kort_kompressorkorning
+                name: Korta körningar
+              - entity: automation.vp_matning_manga_starter
+                name: Larm många starter
+
+  # ==================================================================
+  - title: Uppföljning
+    path: uppfoljning
+    icon: mdi:chart-bar
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Besparing
+            icon: mdi:piggy-bank-outline
+          - type: tile
+            entity: sensor.vp_besparing_idag
+            name: Idag
+            icon: mdi:calendar-today
+            color: green
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_besparing_manad
+            name: Denna månad
+            icon: mdi:calendar-month
+            color: green
+            grid_options: {columns: 6}
+          - type: statistics-graph
+            title: Besparing per dygn
+            entities:
+              - entity: sensor.vp_besparing
+                name: Besparing
+            stat_types: [change]
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            hide_legend: true
+          - type: statistics-graph
+            title: Elkostnad per dygn
+            entities:
+              - entity: sensor.vp_kostnad_faktisk
+                name: Med styrning
+              - entity: sensor.vp_kostnad_referens
+                name: Utan styrning
+            stat_types: [change]
+            period: day
+            days_to_show: 30
+            chart_type: bar
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Verkningsgrad
+            icon: mdi:speedometer
+          - type: gauge
+            entity: sensor.vp_cop_varme_idag
+            name: COP värme idag
+            min: 1
+            max: 5
+            needle: true
+            severity: {red: 1, yellow: 2.5, green: 3.2}
+            grid_options: {columns: 6}
+          - type: gauge
+            entity: sensor.vp_cop_varme_dygn
+            name: Senaste dygn
+            min: 1
+            max: 5
+            needle: true
+            severity: {red: 1, yellow: 2.5, green: 3.2}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_cop_varmvatten_dygn
+            name: COP varmvatten
+            icon: mdi:water-boiler
+            color: blue
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_cop_system_dygn
+            name: COP system
+            icon: mdi:heat-pump
+            color: teal
+            grid_options: {columns: 6}
+          - type: history-graph
+            title: COP och utetemp (14 dygn)
+            hours_to_show: 336
+            entities:
+              - entity: sensor.vp_cop_varme_dygn
+                name: COP värme
+              - entity: sensor.vp_utetemp_medel_24h
+                name: Utetemp medel
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set a = states.sensor.vp_cop_varme_dygn.attributes if states.sensor.vp_cop_varme_dygn else {} -%}
+              {%- set r = ['**Senaste dygn:** COP ' ~ states('sensor.vp_cop_varme_dygn') ~ ' (' ~ (a.kwh_ut | default('–')) ~ ' kWh ut / ' ~ (a.kwh_in | default('–')) ~ ' kWh in)',
+                 'Ute ' ~ (a.utetemp_medel | default('–')) ~ ' °C · tempdiff ' ~ (a.tempdiffheat | default('–')) ~ ' K · design '
+                 ~ (a.designtemp | default('–')) ~ ' °C · offset ' ~ (a.offsettemp | default('–')) ~ ' · ' ~ (a.starter | default('–')) ~ ' starter',
+                 '<small>Jämför bara dygn med ungefär samma utetemp.</small>'] -%}
+              {{ r | join('\n\n') }}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Energi och drift
+            icon: mdi:lightning-bolt
+          - type: statistics-graph
+            title: Kompressorenergi per läge (kWh/dygn)
+            entities:
+              - entity: sensor.vp_energi_dag_normal
+                name: Normal
+              - entity: sensor.vp_energi_dag_forvarm
+                name: Förvärm
+              - entity: sensor.vp_energi_dag_dyr
+                name: Dyr
+            stat_types: [change]
+            period: day
+            days_to_show: 14
+            chart_type: bar
+          - type: statistics-graph
+            title: Kompressorstarter per dygn
+            entities:
+              - entity: sensor.vp_kompressorstarter_idag
+                name: Starter
+            stat_types: [change]
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            hide_legend: true
+          - type: tile
+            entity: sensor.vp_starter_senaste_timmen
+            name: Starter 1 h
+            icon: mdi:counter
+            color: purple
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_starter_senaste_dygnet
+            name: Starter 24 h
+            icon: mdi:counter
+            color: purple
+            grid_options: {columns: 6}
+          - type: tile
+            entity: counter.vp_korta_korningar
+            name: Korta körningar
+            icon: mdi:timer-alert-outline
+            color: red
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_kompressor_gangtid_idag
+            name: Gångtid idag
+            icon: mdi:timer-outline
+            color: cyan
+            grid_options: {columns: 6}
+          - type: logbook
+            title: Händelser
+            hours_to_show: 48
+            target:
+              entity_id:
+                - number.thermostat_hc1_manualtemp
+                - select.thermostat_dhw_mode
+                - binary_sensor.boiler_hpcompon
+
+  # ==================================================================
+  - title: Pump
+    path: pump
+    icon: mdi:cog-outline
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Värmekurva
+            icon: mdi:chart-bell-curve-cumulative
+            badges:
+              - type: entity
+                entity: select.thermostat_hc1_mode
+                show_state: true
+          - type: tile
+            entity: number.thermostat_hc1_designtemp
+            name: Design (vid −25 °C)
+            icon: mdi:radiator
+            color: deep-orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.thermostat_hc1_offsettemp
+            name: Förskjutning
+            icon: mdi:swap-vertical
+            color: deep-orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_tempdiffheat
+            name: ΔT värme (TC3–TC0)
+            icon: mdi:delta
+            color: orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.thermostat_hc1_maxflowtemp
+            name: Max framledning
+            icon: mdi:thermometer-high
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: switch.thermostat_damping
+            name: Dämpning utetemp
+            icon: mdi:sine-wave
+            color: teal
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+          - type: tile
+            entity: select.thermostat_building
+            name: Byggnadstyp
+            icon: mdi:home-variant-outline
+            color: grey
+            grid_options: {columns: 6}
+          - type: markdown
+            text_only: true
+            content: <small>Ändra en sak i taget och följ COP några dagar innan nästa ändring.</small>
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Varmvatten
+            icon: mdi:water-boiler
+            badges:
+              - type: entity
+                entity: binary_sensor.boiler_dhw_charging
+                show_state: true
+                color: blue
+          - type: tile
+            entity: sensor.boiler_dhw_curtemp
+            name: Tank
+            icon: mdi:thermometer-water
+            color: blue
+            grid_options: {columns: 6}
+          - type: tile
+            entity: select.thermostat_dhw_mode
+            name: Läge
+            icon: mdi:shower-head
+            color: blue
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_dhw_comfoff
+            name: Komfort stopp
+            icon: mdi:water-thermometer
+            color: blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_dhw_ecooff
+            name: Eko stopp
+            icon: mdi:water-thermometer-outline
+            color: blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_dhw_ecoplusoff
+            name: Eko+ stopp
+            icon: mdi:leaf
+            color: green
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_dhw_disinfectiontemp
+            name: Desinfektion
+            icon: mdi:bacteria-outline
+            color: purple
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: number.boiler_dhw_seltempsingle
+            name: Engångsladdning temp
+            icon: mdi:water-plus
+            color: blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: switch.boiler_dhw_onetime
+            name: Ladda nu
+            icon: mdi:play-circle-outline
+            color: blue
+            tap_action: {action: toggle}
+            grid_options: {columns: 6}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Drift och diagnos
+            icon: mdi:stethoscope
+            badges:
+              - type: entity
+                entity: sensor.system_bus_status
+                show_state: true
+                color: green
+          - type: tile
+            entity: sensor.boiler_hptc3
+            name: Kondensor TC3
+            icon: mdi:thermometer-chevron-up
+            color: red
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.boiler_hptc0
+            name: Retur TC0
+            icon: mdi:thermometer-chevron-down
+            color: blue
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.boiler_hpcircspd
+            name: Cirkulationspump
+            icon: mdi:pump
+            color: cyan
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.boiler_hpcompspd
+            name: Kompressorvarvtal
+            icon: mdi:fan
+            color: cyan
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.boiler_auxheaterstatus
+            name: Elpatron
+            icon: mdi:lightning-bolt
+            color: amber
+            grid_options: {columns: 6}
+          - type: tile
+            entity: select.boiler_silentmode
+            name: Tyst drift
+            icon: mdi:volume-off
+            color: grey
+            grid_options: {columns: 6}
+          - type: entities
+            title: Status
+            entities:
+              - entity: sensor.boiler_lastcode
+                name: Senaste felkod
+              - type: attribute
+                entity: sensor.vp_elplan
+                attribute: tibber_ok
+                name: Tibber OK
+                icon: mdi:cloud-check-outline
+              - type: attribute
+                entity: sensor.vp_elplan
+                attribute: uppdaterad
+                name: Plan uppdaterad
+                icon: mdi:update
+                format: relative
+              - entity: sensor.system_version
+                name: EMS-ESP version
