@@ -11,6 +11,8 @@ Tester för VP prisstyrning – körs utan Home Assistant.
    alla priser är kända. Avvikelser tillåts bara första dygnet (inga sparade
    priser från dagen före).
 3. Styrbeslut: börvärde, varmvattenläge och elpatron för typ- och kantfall.
+4. Blocklängd: inga ensamma dyra timmar när "minst i rad" = 2, och aldrig
+   fler än "max i rad".
 """
 import datetime
 import math
@@ -198,10 +200,48 @@ def test_styrbeslut():
     print(f"[styrbeslut] {len(fall)} fall testade")
 
 
+# ------------------------------------------------------------ 4. blocklängd
+def test_blocklangd():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    T_PLAN = cfg["template"][0]["action"][2]["variables"]["plan"]
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 20, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    antal = 0
+    for seed in range(1, 31):
+        rnd = random.Random(seed)
+        for n in ("3", "4", "6", "8"):
+            inp = {"input_number.vp_antal_dyra": n, "input_number.vp_max_dyra_i_rad": "3",
+                   "input_number.vp_min_dyra_i_rad": "2", "input_number.vp_forvarm_timmar": "2",
+                   "input_number.vp_vv_billiga": "3", "input_number.vp_dyr_marginal": "5",
+                   "input_number.vp_forvarm_marginal": "15"}
+            env.globals["states"] = lambda e, inp=inp: inp.get(e, "unknown")
+            pr = [{"ts": h0 + i, "p": round(2.2 + rnd.uniform(-0.4, 0.4), 3)} for i in range(-10, 48)]
+            plan = eval(env.from_string(T_PLAN).render(priser=pr))
+            dyr = sorted(p["ts"] for p in plan if p["lage"] == "dyr")
+            # sammanhängande block
+            block, cur = [], []
+            for ts in dyr:
+                if cur and ts != cur[-1] + 1:
+                    block.append(cur); cur = []
+                cur.append(ts)
+            if cur:
+                block.append(cur)
+            for b in block:
+                antal += 1
+                if len(b) < 2 and b[0] not in (h0 - 10, h0 + 47):   # kanter i datat undantas
+                    FEL.append(f"Blocklängd seed {seed} N={n}: ensam dyr timme {b[0] - h0}")
+                if len(b) > 3:
+                    FEL.append(f"Blocklängd seed {seed} N={n}: block {len(b)} h > max 3")
+    print(f"[blocklängd] {antal} dyra block kontrollerade")
+
+
 if __name__ == "__main__":
     test_syntax()
     test_simulering()
     test_styrbeslut()
+    test_blocklangd()
     if FEL:
         print("\nFEL:")
         for f in FEL:

@@ -282,7 +282,7 @@ views:
             icon: mdi:calendar-edit
           - type: tile
             entity: input_number.vp_antal_dyra
-            name: Dyra tim/dygn · 3
+            name: Dyra tim/dygn (tak) · 6
             icon: mdi:cash-remove
             color: red
             features: [{type: numeric-input, style: buttons}]
@@ -290,6 +290,13 @@ views:
           - type: tile
             entity: input_number.vp_max_dyra_i_rad
             name: Max i rad · 3
+            icon: mdi:format-list-numbered
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_min_dyra_i_rad
+            name: Minst i rad · 2
             icon: mdi:format-list-numbered
             color: red
             features: [{type: numeric-input, style: buttons}]
