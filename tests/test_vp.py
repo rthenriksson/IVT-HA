@@ -165,12 +165,13 @@ def test_styrbeslut():
     v = cfg["automation"][0]["variables"]
     env = ny_env()
 
-    def kör(lage, rum, vv=False, ute="2"):
+    def kör(lage, rum, vv=False, ute="2", tank="48"):
         st = {"sensor.vp_lage": lage, "input_number.vp_bas_rumstemp": "20",
               "sensor.thermostat_hc1_currtemp": rum, "input_number.vp_min_rumstemp": "19.5",
               "sensor.boiler_outdoortemp": ute, "input_number.vp_forvarm_hojning": "1",
               "input_number.vp_dyr_sankning": "1", "input_number.vp_eltillskott_min_ute": "-5",
-              "number.thermostat_hc1_manualtemp": "20"}
+              "number.thermostat_hc1_manualtemp": "20", "sensor.boiler_dhw_curtemp": tank,
+              "input_number.vp_vv_min_tank": "40"}
         env.globals["states"] = lambda e: st.get(e, "unknown")
         env.globals["state_attr"] = lambda e, a: vv
         ctx = {}
@@ -187,6 +188,8 @@ def test_styrbeslut():
         (("normal", "20", True), (20.0, "Komfort", False)),
         (("okand", "20", True), (20.0, "Eko", False)),     # inga priser -> grundläge
         (("dyr", "20", False, "-8"), (19.0, "Eko+", False)),  # kallt ute -> elpatron tillåten
+        (("dyr", "20", False, "2", "38"), (19.0, "Eko", True)),   # tanken låg -> ingen Eko+
+        (("dyr", "20", False, "2", "unavailable"), (19.0, "Eko", True)),  # tanktemp saknas -> ingen Eko+
     ]
     for args, väntat in fall:
         fick = kör(*args)

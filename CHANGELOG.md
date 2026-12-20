@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.1 – 2026-12-20
+- Varmvattenskydd: ny hjälpare *VP varmvatten lägsta tanktemp* (40 °C). Under den används
+  aldrig Eko+ under dyra timmar; saknad tanktemp räknas som låg. Omvärdering direkt när
+  tanken sjunker under gränsen.
+- Notis *Varmvattnet är lågt* när tanken legat 5 °C under gränsen i 20 min; stängs automatiskt.
+- Instrumentpanel: reglage för gränsen, varning på Översikt under 35 °C, automationen i listan.
+- Två nya styrtester (låg tank, tanktemp saknas).
+
 ## v2.0 – 2026-12-20
 
 Första versionen i repot. Ersätter de iterativa v1-filerna.

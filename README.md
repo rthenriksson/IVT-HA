@@ -70,6 +70,7 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
 | VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
+| VP varmvatten lägsta tanktemp | 40 °C | Under detta aldrig Eko+ (varmvattenskydd) |
 | VP blockera eltillskott ned till utetemp | −5 °C | Under detta får elpatronen gå |
 | VP kort körning under | 10 min | Loggas som kort körning |
 | VP larm vid starter per timme över | 3 | Notis |
@@ -99,7 +100,7 @@ timmarna och räknas om när priserna kommer.
 |---|---|---|---|
 | normal | bas | Eko (Komfort om VV-timme) | tillåten |
 | forvarm | bas + höjning | Eko (Komfort om VV-timme) | tillåten |
-| dyr | bas − sänkning (om rum ≥ min) | Eko+ | blockerad om ute > gräns |
+| dyr | bas − sänkning (om rum ≥ min) | Eko+ (Eko om tanken < lägsta) | blockerad om ute > gräns |
 | okand (inga priser) | bas | Eko | tillåten |
 
 \* om *VP styr varmvatten* är på. \*\* om *VP blockera eltillskott* är på.
@@ -125,6 +126,8 @@ automationen tillbaka det inom 15 min.
 | EMS-ESP/MQTT borta | Inga skrivningar. Pumpen går på senast skrivna värden. Notis efter 15 min, synk direkt när kontakten är tillbaka |
 | Tibber svarar inte | Planen fortsätter på sparade priser. Saknas priser för timmen: läge `okand` → grundläge, notis efter 30 min |
 | Rumstemp saknas | Räknas som för kallt → ingen sänkning |
+| Varmvattnet sjunker | Under *VP varmvatten lägsta tanktemp* används aldrig Eko+. Styrningen väljer aldrig läge "av", så pumpens egen laddning fungerar alltid. Notis om tanken ligger 5 °C under gränsen i 20 min |
+| Tanktemp saknas | Räknas som låg → ingen Eko+ |
 | HA nere | Pumpen går på senast skrivna värden (värsta fall 1 °C lägre börvärde tills HA är tillbaka) |
 | Prisstyrningen slås av | Börvärde = bas, VV = Eko, elpatron tillåten |
 
