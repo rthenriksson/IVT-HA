@@ -64,8 +64,9 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
 | VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
 | VP förvärmning höjning | 1 K | Börvärde + 1 före dyrt block |
-| VP antal dyra timmar per dygn | 3 | Per prisdygn 14–14 |
+| VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är marginalen nedan |
 | VP max dyra timmar i rad | 3 | Därefter minst en normal timme |
+| VP minst dyra timmar i rad | 2 | Ensam dyr timme förlängs med lika dyr granne eller blir normal |
 | VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
@@ -90,6 +91,9 @@ timmarna och räknas om när priserna kommer.
 
 **Lägen per timme**
 - `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet, högst K i rad.
+  En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
+  inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
+  radiatorer men kostar två skrivningar).
 - `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra.
 - `normal` – övrigt.
 - Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet.

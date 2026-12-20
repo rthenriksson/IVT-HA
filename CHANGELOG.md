@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.2 – 2026-12-20
+- Minsta blocklängd för dyra timmar (ny hjälpare *VP minst dyra timmar i rad*, 2):
+  ensam dyr timme förlängs med den dyraste grannen om den är högst 5 % billigare och inte
+  slår ihop två block, annars blir den normal.
+- Rekommenderat *VP antal dyra timmar per dygn* ändrat 3 → 6. Marginalen över snittet (10 %)
+  är det egentliga filtret; med 3 föll ena av två lika dyra toppar bort.
+- Test: 30 slumpade prisprofiler × 4 värden på N – inga ensamma dyra timmar, inga block > 3 h.
+
 ## v2.1 – 2026-12-20
 - Varmvattenskydd: ny hjälpare *VP varmvatten lägsta tanktemp* (40 °C). Under den används
   aldrig Eko+ under dyra timmar; saknad tanktemp räknas som låg. Omvärdering direkt när

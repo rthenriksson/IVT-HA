@@ -15,7 +15,8 @@
 #    prisdygn börjar är hela dygnet känt. Ett ännu ofullständigt prisdygn
 #    (framtid) jämförs preliminärt med de 24 senast kända timmarna.
 #  - Per prisdygn: de N dyraste timmarna (minst X % över snittet) = "dyr",
-#    högst K i rad. Timmarna före ett dyrt block = "forvarm" om de är minst
+#    högst K i rad. Ensamma dyra timmar förlängs med en lika dyr granne
+#    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h. Timmarna före ett dyrt block = "forvarm" om de är minst
 #    Y % billigare. De M billigaste = varmvattentimmar.
 #
 #  STYR (bara när VP prisstyrning aktiv = på)
@@ -85,6 +86,12 @@ input_number:
     max: 6
     step: 1
     mode: box
+  vp_min_dyra_i_rad:          # förslag 2
+    name: VP minst dyra timmar i rad
+    min: 1
+    max: 2
+    step: 1
+    mode: box
   vp_forvarm_timmar:          # förslag 2
     name: VP förvärmningstimmar
     min: 0
@@ -143,6 +150,7 @@ template:
         entity_id:
           - input_number.vp_antal_dyra
           - input_number.vp_max_dyra_i_rad
+          - input_number.vp_min_dyra_i_rad
           - input_number.vp_forvarm_timmar
           - input_number.vp_dyr_marginal
           - input_number.vp_forvarm_marginal
@@ -211,6 +219,39 @@ template:
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
                                       'dyr': dyr, 'vv': n_billigare < M and not dyr}] %}
             {%- endfor %}
+            {#- Minsta blocklängd: ett ensamt dyrt timme förlängs med den dyraste
+                grannen om den kostar högst 5 % mindre och inte slår ihop blocket
+                med ett annat block (max K i rad). Annars blir timmen normal. #}
+            {%- set L = states('input_number.vp_min_dyra_i_rad') | int(2) %}
+            {%- set dyr_ts = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
+            {%- if L >= 2 %}
+              {%- set bl = namespace(d=dyr_ts) %}
+              {%- for ts in dyr_ts if (ts - 1) not in dyr_ts and (ts + 1) not in dyr_ts %}
+                {%- set p = (ns.l | selectattr('ts', 'eq', ts) | first).p %}
+                {%- set kand = namespace(ts=none, p=-1) %}
+                {%- for g in [ts - 1, ts + 1] %}
+                  {%- set gx = ns.l | selectattr('ts', 'eq', g) | list %}
+                  {%- set bortom = g - 1 if g < ts else g + 1 %}
+                  {%- if gx and g not in bl.d and bortom not in bl.d
+                        and gx[0].p >= p * 0.95 and gx[0].p > kand.p and K >= 2 %}
+                    {%- set kand.ts = g %}
+                    {%- set kand.p = gx[0].p %}
+                  {%- endif %}
+                {%- endfor %}
+                {%- if kand.ts is not none %}
+                  {%- set bl.d = bl.d + [kand.ts] %}
+                {%- else %}
+                  {%- set bl.d = bl.d | reject('eq', ts) | list %}
+                {%- endif %}
+              {%- endfor %}
+              {%- set dyr_ts = bl.d %}
+              {%- set ny = namespace(l=[]) %}
+              {%- for t in ns.l %}
+                {%- set d = t.ts in dyr_ts %}
+                {%- set ny.l = ny.l + [dict(t, dyr=d, vv=t.vv and not d)] %}
+              {%- endfor %}
+              {%- set ns.l = ny.l %}
+            {%- endif %}
             {%- set ut = namespace(l=[]) %}
             {%- for t in ns.l %}
               {%- set kommande = ns.l | selectattr('ts', 'gt', t.ts) | selectattr('ts', 'le', t.ts + F)
