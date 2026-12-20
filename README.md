@@ -64,12 +64,15 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
 | VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
 | VP förvärmning höjning | 1 K | Börvärde + 1 före dyrt block |
-| VP antal dyra timmar per dygn | 3 | Per prisdygn 14–14 |
+| VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är marginalen nedan |
 | VP max dyra timmar i rad | 3 | Därefter minst en normal timme |
+| VP minst dyra timmar i rad | 2 | Ensam dyr timme förlängs med lika dyr granne eller blir normal |
+| VP krav prisfall efter dyrt block | 10 % | Delas med blockets längd (2 h → 5 %). Annars slopas blocket |
 | VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
 | VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
+| VP varmvatten bara om billigare än snitt med | 20 % | Komfort (56 °C) ger sämre COP – lönar sig bara vid stor prisskillnad |
 | VP varmvatten lägsta tanktemp | 40 °C | Under detta aldrig Eko+ (varmvattenskydd) |
 | VP blockera eltillskott ned till utetemp | −5 °C | Under detta får elpatronen gå |
 | VP kort körning under | 10 min | Loggas som kort körning |
@@ -90,9 +93,17 @@ timmarna och räknas om när priserna kommer.
 
 **Lägen per timme**
 - `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet, högst K i rad.
+  En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
+  inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
+  radiatorer men kostar två skrivningar).
+  **Återhämtning:** värmen som inte köps under blocket köps tillbaka direkt efteråt. Blocket
+  behålls bara om snittpriset lika många timmar efteråt är minst *krav/längd* lägre
+  (10 % → 1 h 10 %, 2 h 5 %, 3 h 3,3 %). Idé från nordpool-spot-cutoff-optimizer. Platta
+  prisdygn ger därför inga dyra block alls – det är avsiktligt.
 - `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra.
 - `normal` – övrigt.
-- Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet.
+- Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet, och bara om de ligger minst
+  V % under snittet. Annars Eko hela dygnet.
 
 **Styrning** (bara när *VP prisstyrning aktiv* är på; skriver bara vid ändring, ca 4–8 ggr/dygn)
 
