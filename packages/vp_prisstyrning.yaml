@@ -16,8 +16,11 @@
 #    (framtid) jämförs preliminärt med de 24 senast kända timmarna.
 #  - Per prisdygn: de N dyraste timmarna (minst X % över snittet) = "dyr",
 #    högst K i rad. Ensamma dyra timmar förlängs med en lika dyr granne
-#    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h. Timmarna före ett dyrt block = "forvarm" om de är minst
-#    Y % billigare. De M billigaste = varmvattentimmar.
+#    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h.
+#    Ett dyrt block behålls bara om priset lika många timmar efteråt (då
+#    pumpen tar igen värmen) är minst Q/längd lägre. Timmarna före ett dyrt block = "forvarm" om de är minst
+#    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
+#    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
 #
 #  STYR (bara när VP prisstyrning aktiv = på)
 #    number.thermostat_hc1_manualtemp  rumsbörvärde (VK1 måste stå i Manuell)
@@ -112,6 +115,20 @@ input_number:
     step: 5
     unit_of_measurement: "%"
     mode: box
+  vp_aterhamtning_krav:       # förslag 10
+    name: VP krav prisfall efter dyrt block
+    min: 0
+    max: 30
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+  vp_vv_marginal:             # förslag 20
+    name: VP varmvatten bara om billigare än snitt med
+    min: 0
+    max: 40
+    step: 5
+    unit_of_measurement: "%"
+    mode: box
   vp_vv_billiga:              # förslag 3
     name: VP varmvatten billigaste timmar
     min: 0
@@ -155,6 +172,8 @@ template:
           - input_number.vp_dyr_marginal
           - input_number.vp_forvarm_marginal
           - input_number.vp_vv_billiga
+          - input_number.vp_aterhamtning_krav
+          - input_number.vp_vv_marginal
     action:
       - action: tibber.get_prices
         data:
@@ -191,6 +210,8 @@ template:
             {%- set M = states('input_number.vp_vv_billiga') | int(3) %}
             {%- set marg = 1 + (states('input_number.vp_dyr_marginal') | float(10)) / 100 %}
             {%- set fm = 1 - (states('input_number.vp_forvarm_marginal') | float(15)) / 100 %}
+            {%- set vvm = 1 - (states('input_number.vp_vv_marginal') | float(20)) / 100 %}
+            {%- set Q = (states('input_number.vp_aterhamtning_krav') | float(10)) / 100 %}
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set tp = namespace(l=[]) %}
             {%- for x in priser if x.ts - h0 >= -10 and x.ts - h0 < 48 %}
@@ -217,7 +238,7 @@ template:
               {%- endif %}
               {%- set ns.senast = t.ts %}
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
-                                      'dyr': dyr, 'vv': n_billigare < M and not dyr}] %}
+                                      'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm}] %}
             {%- endfor %}
             {#- Minsta blocklängd: ett ensamt dyrt timme förlängs med den dyraste
                 grannen om den kostar högst 5 % mindre och inte slår ihop blocket
@@ -251,6 +272,36 @@ template:
                 {%- set ny.l = ny.l + [dict(t, dyr=d, vv=t.vv and not d)] %}
               {%- endfor %}
               {%- set ns.l = ny.l %}
+            {%- endif %}
+            {#- Återhämtning: värmen som inte köps under ett dyrt block köps tillbaka
+                direkt efteråt. Blocket behålls bara om snittpriset de lika många
+                timmarna efter är minst Q/längd lägre (1 h: Q, 2 h: Q/2, 3 h: Q/3).
+                Saknas priser efter blocket behålls det preliminärt. #}
+            {%- if Q > 0 %}
+              {%- set d = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
+              {%- set beh = namespace(d=d) %}
+              {%- for s in d if (s - 1) not in d %}
+                {%- set lg = namespace(n=1) %}
+                {%- for k in range(1, 8) %}
+                  {%- if (s + k) in d and lg.n == k %}{%- set lg.n = k + 1 %}{%- endif %}
+                {%- endfor %}
+                {%- set blk = ns.l | selectattr('ts', 'ge', s) | selectattr('ts', 'lt', s + lg.n)
+                                   | map(attribute='p') | list %}
+                {%- set ater = ns.l | selectattr('ts', 'ge', s + lg.n) | selectattr('ts', 'lt', s + 2 * lg.n)
+                                    | map(attribute='p') | list %}
+                {%- if ater %}
+                  {%- set pb = (blk | sum) / (blk | count) %}
+                  {%- set pr = (ater | sum) / (ater | count) %}
+                  {%- if (pb - pr) < pb * Q / lg.n %}
+                    {%- set beh.d = beh.d | reject('in', range(s, s + lg.n) | list) | list %}
+                  {%- endif %}
+                {%- endif %}
+              {%- endfor %}
+              {%- set ny2 = namespace(l=[]) %}
+              {%- for t in ns.l %}
+                {%- set ny2.l = ny2.l + [dict(t, dyr=t.ts in beh.d)] %}
+              {%- endfor %}
+              {%- set ns.l = ny2.l %}
             {%- endif %}
             {%- set ut = namespace(l=[]) %}
             {%- for t in ns.l %}

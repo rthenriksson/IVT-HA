@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.3 – 2026-12-20
+- **Återhämtningskrav:** ett dyrt block behålls bara om snittpriset lika många timmar efter
+  blocket är minst *VP krav prisfall efter dyrt block* (10 %) / blockets längd lägre.
+  Värmen tas annars igen till nästan samma pris och sänkningen ger bara sämre komfort.
+- **Lönsamhetskrav varmvatten:** VV-timmar (Komfort 56 °C) bara när priset är minst
+  *VP varmvatten bara om billigare än snitt med* (20 %) under snittet; högre tanktemp ger
+  sämre COP som annars äter upp prisvinsten.
+- Två nya hjälpare med reglage i panelen.
+- Test: 4 nya fall (block med/utan prisfall efteråt, platt/djup natt för VV).
+- Innehåller även v2.2 (minsta blocklängd), som mergades till grenen för #3 efter att #3
+  redan gått in i main och därför aldrig nådde main.
+- `.gitignore` för Python-cache.
+
 ## v2.2 – 2026-12-20
 - Minsta blocklängd för dyra timmar (ny hjälpare *VP minst dyra timmar i rad*, 2):
   ensam dyr timme förlängs med den dyraste grannen om den är högst 5 % billigare och inte

@@ -13,6 +13,8 @@ Tester för VP prisstyrning – körs utan Home Assistant.
 3. Styrbeslut: börvärde, varmvattenläge och elpatron för typ- och kantfall.
 4. Blocklängd: inga ensamma dyra timmar när "minst i rad" = 2, och aldrig
    fler än "max i rad".
+5. Återhämtning och varmvattenlönsamhet: dyrt block slopas om priset efteråt
+   inte faller tillräckligt; VV-timmar bara när de är tydligt under snittet.
 """
 import datetime
 import math
@@ -200,6 +202,57 @@ def test_styrbeslut():
     print(f"[styrbeslut] {len(fall)} fall testade")
 
 
+# ------------------------------------------------- 5. återhämtning och VV
+def test_aterhamtning_vv():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    T_PLAN = cfg["template"][0]["action"][2]["variables"]["plan"]
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 21, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    inp = {"input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "3",
+           "input_number.vp_min_dyra_i_rad": "2", "input_number.vp_forvarm_timmar": "2",
+           "input_number.vp_vv_billiga": "3", "input_number.vp_dyr_marginal": "10",
+           "input_number.vp_forvarm_marginal": "15", "input_number.vp_aterhamtning_krav": "10",
+           "input_number.vp_vv_marginal": "20"}
+    env.globals["states"] = lambda e: inp.get(e, "unknown")
+
+    def plan_for(priser_per_timme):
+        pr = [{"ts": h0 - 10 + i, "p": p} for i, p in enumerate(priser_per_timme)]
+        return {p["ts"] - h0: p for p in eval(env.from_string(T_PLAN).render(priser=pr))}
+
+    bas = [1.5] * 58
+    # Fall A: topp 17-18 följd av kraftigt prisfall -> dyrt block behålls
+    a = list(bas)
+    for h, p in {16: 2.0, 17: 3.0, 18: 3.0, 19: 1.6, 20: 1.5}.items():
+        a[h + 10] = p
+    pa = plan_for(a)
+    if not (pa[17]["lage"] == "dyr" and pa[18]["lage"] == "dyr"):
+        FEL.append(f"Återhämtning A: 17-18 borde vara dyra, fick {pa[17]['lage']}/{pa[18]['lage']}")
+    # Fall B: samma topp men lika dyrt efteråt -> blocket slopas
+    b = list(a)
+    b[19 + 10] = 2.95
+    b[20 + 10] = 2.95
+    inp["input_number.vp_antal_dyra"] = "2"      # bara 17-18 får bli dyra
+    pb = plan_for(b)
+    inp["input_number.vp_antal_dyra"] = "6"
+    if any(pb[h]["lage"] == "dyr" for h in (17, 18)):
+        FEL.append("Återhämtning B: 17-18 borde slopas när priset efteråt är lika högt")
+    # Fall C: platt natt (bara 10 % under snitt) -> inga VV-timmar
+    c = [2.3] * 58
+    for h in range(24, 30):
+        c[h + 10] = 2.07
+    if any(p["vv"] for p in plan_for(c).values()):
+        FEL.append("VV C: inga VV-timmar väntat när natten bara är 10 % billigare")
+    # Fall D: djup natt (35 % under snitt) -> VV-timmar finns
+    d = [2.3] * 58
+    for h in range(24, 30):
+        d[h + 10] = 1.5
+    if not any(p["vv"] for p in plan_for(d).values()):
+        FEL.append("VV D: VV-timmar väntat när natten är 35 % billigare")
+    print("[återhämtning/VV] 4 fall testade")
+
+
 # ------------------------------------------------------------ 4. blocklängd
 def test_blocklangd():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
@@ -215,7 +268,8 @@ def test_blocklangd():
             inp = {"input_number.vp_antal_dyra": n, "input_number.vp_max_dyra_i_rad": "3",
                    "input_number.vp_min_dyra_i_rad": "2", "input_number.vp_forvarm_timmar": "2",
                    "input_number.vp_vv_billiga": "3", "input_number.vp_dyr_marginal": "5",
-                   "input_number.vp_forvarm_marginal": "15"}
+                   "input_number.vp_forvarm_marginal": "15",
+                   "input_number.vp_aterhamtning_krav": "0"}   # testa blocklängd isolerat
             env.globals["states"] = lambda e, inp=inp: inp.get(e, "unknown")
             pr = [{"ts": h0 + i, "p": round(2.2 + rnd.uniform(-0.4, 0.4), 3)} for i in range(-10, 48)]
             plan = eval(env.from_string(T_PLAN).render(priser=pr))
@@ -242,6 +296,7 @@ if __name__ == "__main__":
     test_simulering()
     test_styrbeslut()
     test_blocklangd()
+    test_aterhamtning_vv()
     if FEL:
         print("\nFEL:")
         for f in FEL:

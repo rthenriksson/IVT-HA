@@ -309,6 +309,13 @@ views:
             features: [{type: numeric-input, style: buttons}]
             grid_options: {columns: 6}
           - type: tile
+            entity: input_number.vp_aterhamtning_krav
+            name: Prisfall efter block · 10 %
+            icon: mdi:trending-down
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
             entity: input_number.vp_forvarm_timmar
             name: Förvärm tim · 2
             icon: mdi:timer-sand
@@ -320,6 +327,13 @@ views:
             name: Förvärm om billigare · 15 %
             icon: mdi:percent
             color: orange
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_vv_marginal
+            name: VV bara om under snitt · 20 %
+            icon: mdi:percent
+            color: blue
             features: [{type: numeric-input, style: buttons}]
             grid_options: {columns: 6}
           - type: tile
