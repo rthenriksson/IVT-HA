@@ -8,6 +8,10 @@
 - Instrumentpanel: reglage för gränsen, varning på Översikt under 35 °C, automationen i listan.
 - Två nya styrtester (låg tank, tanktemp saknas).
 
+## v2.0.1 – 2026-12-20
+- Instrumentpanel: COP-mätarna visas bara när värdet är ett tal. Innan dess visas en grå ruta
+  ("väntar på 3 kWh" / "sparas 23:59") i stället för felet "Entitet är icke-numerisk".
+
 ## v2.0 – 2026-12-20
 
 Första versionen i repot. Ersätter de iterativa v1-filerna.
