@@ -1,0 +1,207 @@
+"""
+Tester för VP prisstyrning – körs utan Home Assistant.
+
+    pip install pyyaml jinja2
+    python tests/test_vp.py
+
+1. Alla YAML-filer är giltiga och alla Jinja-mallar kompilerar.
+2. Simulering: planlogiken körs timme för timme i 3 dygn för 5 prisprofiler
+   med Tibbers publiceringsregel (morgondagens priser ~13:15), 15-minuters-
+   priser och ett Tibber-avbrott. Varje timmes läge jämförs med ett facit där
+   alla priser är kända. Avvikelser tillåts bara första dygnet (inga sparade
+   priser från dagen före).
+3. Styrbeslut: börvärde, varmvattenläge och elpatron för typ- och kantfall.
+"""
+import datetime
+import math
+import random
+import sys
+from collections import defaultdict
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import jinja2
+import yaml
+
+ROT = Path(__file__).resolve().parent.parent
+TZ = ZoneInfo("Europe/Stockholm")
+FEL = []
+
+
+def f_float(v, d=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return d
+
+
+def f_int(v, d=0):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return d
+
+
+def ny_env():
+    env = jinja2.Environment()
+    env.filters["float"] = f_float
+    env.filters["int"] = f_int
+    for namn in ("as_datetime", "as_local", "regex_replace"):
+        env.filters[namn] = lambda v, *a, **k: v
+    env.filters["as_timestamp"] = lambda v: v.timestamp()
+    env.tests["number"] = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    env.globals["as_timestamp"] = lambda v: (
+        datetime.datetime.fromisoformat(v) if isinstance(v, str) else v).timestamp()
+    return env
+
+
+# ---------------------------------------------------------------- 1. syntax
+def test_syntax():
+    env = ny_env()
+    antal = 0
+
+    def walk(o, väg):
+        nonlocal antal
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, f"{väg}.{k}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                walk(v, f"{väg}[{i}]")
+        elif isinstance(o, str) and ("{{" in o or "{%" in o):
+            try:
+                env.parse(o)
+                antal += 1
+            except jinja2.TemplateSyntaxError as e:
+                FEL.append(f"Mall {väg}: {e}")
+
+    for fil in sorted(list(ROT.glob("packages/*.yaml")) + list(ROT.glob("dashboard/*.yaml"))):
+        try:
+            walk(yaml.safe_load(fil.read_text(encoding="utf-8")), fil.name)
+        except yaml.YAMLError as e:
+            FEL.append(f"YAML {fil.name}: {e}")
+    print(f"[syntax] {antal} mallar kompilerar")
+
+
+# ------------------------------------------------------------ 2. simulering
+def test_simulering():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    act = cfg["template"][0]["action"]
+    T_PRISER = act[1]["variables"]["priser"]
+    T_PLAN = act[2]["variables"]["plan"]
+    T_LAGE = cfg["template"][1]["sensor"][0]["state"]
+    inputs = {"input_number.vp_antal_dyra": "3", "input_number.vp_max_dyra_i_rad": "3",
+              "input_number.vp_forvarm_timmar": "2", "input_number.vp_vv_billiga": "3",
+              "input_number.vp_dyr_marginal": "10", "input_number.vp_forvarm_marginal": "15"}
+
+    for seed in range(1, 6):
+        env = ny_env()
+        env.globals["states"] = lambda e: inputs.get(e, "unknown")
+        rnd = random.Random(seed)
+        start = datetime.datetime(2026, 12, 18, tzinfo=TZ)
+
+        def pris(dt):
+            h = dt.hour
+            bas = (1.6 + 0.5 * math.exp(-((h - 8) ** 2) / 6) + 0.8 * math.exp(-((h - 18) ** 2) / 5)
+                   - 0.3 * math.exp(-((h - 3) ** 2) / 8))
+            return round(bas + rnd.uniform(-0.1, 0.1) + 0.2 * (dt.day % 3), 3)
+
+        alla = {}
+        t = start
+        while t < start + datetime.timedelta(days=6):
+            for q in range(4):
+                k = t + datetime.timedelta(minutes=15 * q)
+                alla[k] = pris(k)
+            t += datetime.timedelta(hours=1)
+        tim = defaultdict(list)
+        for k, v in alla.items():
+            tim[int(k.timestamp() // 3600)].append(v)
+        alla_tim = [{"ts": ts, "p": round(sum(v) / len(v), 4)} for ts, v in sorted(tim.items())]
+
+        class Svar:
+            pass
+
+        lagrat = {"p": None}
+
+        def plan_for(now, priser_in=None, tibber_ok=True):
+            today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            env.globals["today_at"] = lambda: today
+            env.globals["now"] = lambda: now
+            env.globals["state_attr"] = lambda e, a: priser_in if priser_in is not None else lagrat["p"]
+            ctx = {}
+            if tibber_ok and priser_in is None:
+                publ = now.hour > 13 or (now.hour == 13 and now.minute >= 15)
+                slut = today + datetime.timedelta(days=2 if publ else 1)
+                s = Svar()
+                s.prices = {"Hem": [{"start_time": k.isoformat(), "price": v}
+                                    for k, v in sorted(alla.items()) if today <= k < slut]}
+                ctx["svar"] = s
+            priser = eval(env.from_string(T_PRISER).render(**ctx))
+            plan = eval(env.from_string(T_PLAN).render(priser=priser))
+            env.globals["state_attr"] = lambda e, a: plan
+            lage = env.from_string(T_LAGE).render().strip()
+            return priser, plan, lage
+
+        avv_dag1 = avv_senare = 0
+        now = start + datetime.timedelta(days=1, minutes=2)
+        while now < start + datetime.timedelta(days=4):
+            tibber_ok = not (now.day == 20 and now.hour in (5, 6))
+            priser, _, lage = plan_for(now, tibber_ok=tibber_ok)
+            lagrat["p"] = priser
+            _, _, facit = plan_for(now, priser_in=alla_tim)
+            if lage != facit:
+                if now.day == 19:
+                    avv_dag1 += 1
+                else:
+                    avv_senare += 1
+                    FEL.append(f"Simulering seed {seed} {now:%d %H:%M}: {lage} ≠ facit {facit}")
+            now += datetime.timedelta(hours=1)
+        print(f"[simulering] profil {seed}: avvikelser dygn 1 = {avv_dag1} (tillåtet), därefter = {avv_senare}")
+
+
+# ------------------------------------------------------------ 3. styrbeslut
+def test_styrbeslut():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    v = cfg["automation"][0]["variables"]
+    env = ny_env()
+
+    def kör(lage, rum, vv=False, ute="2"):
+        st = {"sensor.vp_lage": lage, "input_number.vp_bas_rumstemp": "20",
+              "sensor.thermostat_hc1_currtemp": rum, "input_number.vp_min_rumstemp": "19.5",
+              "sensor.boiler_outdoortemp": ute, "input_number.vp_forvarm_hojning": "1",
+              "input_number.vp_dyr_sankning": "1", "input_number.vp_eltillskott_min_ute": "-5",
+              "number.thermostat_hc1_manualtemp": "20"}
+        env.globals["states"] = lambda e: st.get(e, "unknown")
+        env.globals["state_attr"] = lambda e, a: vv
+        ctx = {}
+        for k, t in v.items():
+            r = env.from_string(t).render(**ctx).strip()
+            ctx[k] = {"True": True, "False": False}.get(r, f_float(r, None) if f_float(r, None) is not None else r)
+        return ctx["mal_temp"], ctx["vv_lage"], ctx["blockera_el"]
+
+    fall = [
+        (("dyr", "20.1"), (19.0, "Eko+", True)),
+        (("dyr", "19.3"), (20.0, "Eko+", False)),          # för kallt -> ingen sänkning
+        (("dyr", "unavailable"), (20.0, "Eko+", False)),   # rumstemp saknas -> ingen sänkning
+        (("forvarm", "20"), (21.0, "Eko", False)),
+        (("normal", "20", True), (20.0, "Komfort", False)),
+        (("okand", "20", True), (20.0, "Eko", False)),     # inga priser -> grundläge
+        (("dyr", "20", False, "-8"), (19.0, "Eko+", False)),  # kallt ute -> elpatron tillåten
+    ]
+    for args, väntat in fall:
+        fick = kör(*args)
+        if fick != väntat:
+            FEL.append(f"Styrbeslut {args}: fick {fick}, väntat {väntat}")
+    print(f"[styrbeslut] {len(fall)} fall testade")
+
+
+if __name__ == "__main__":
+    test_syntax()
+    test_simulering()
+    test_styrbeslut()
+    if FEL:
+        print("\nFEL:")
+        for f in FEL:
+            print(" -", f)
+        sys.exit(1)
+    print("\nAlla tester OK")
