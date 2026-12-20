@@ -15,6 +15,8 @@ Tester för VP prisstyrning – körs utan Home Assistant.
    fler än "max i rad".
 5. Återhämtning och varmvattenlönsamhet: dyrt block slopas om priset efteråt
    inte faller tillräckligt; VV-timmar bara när de är tydligt under snittet.
+6. Väder: prognosen tolkas, kallt ute ger högst 2 dyra i rad, mycket kallt
+   ingen sänkning, kommande temperaturfall ger förvärmning.
 """
 import datetime
 import math
@@ -44,6 +46,14 @@ def f_int(v, d=0):
         return int(float(v))
     except (TypeError, ValueError):
         return d
+
+
+def mall(cfg, namn):
+    """Hämtar variabel-mallen `namn` ur planens action-sekvens."""
+    for steg in cfg["template"][0]["action"]:
+        if namn in steg.get("variables", {}):
+            return steg["variables"][namn]
+    raise KeyError(namn)
 
 
 def ny_env():
@@ -90,9 +100,8 @@ def test_syntax():
 # ------------------------------------------------------------ 2. simulering
 def test_simulering():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
-    act = cfg["template"][0]["action"]
-    T_PRISER = act[1]["variables"]["priser"]
-    T_PLAN = act[2]["variables"]["plan"]
+    T_PRISER = mall(cfg, "priser")
+    T_PLAN = mall(cfg, "plan")
     T_LAGE = cfg["template"][1]["sensor"][0]["state"]
     inputs = {"input_number.vp_antal_dyra": "3", "input_number.vp_max_dyra_i_rad": "3",
               "input_number.vp_forvarm_timmar": "2", "input_number.vp_vv_billiga": "3",
@@ -205,7 +214,7 @@ def test_styrbeslut():
 # ------------------------------------------------- 5. återhämtning och VV
 def test_aterhamtning_vv():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
-    T_PLAN = cfg["template"][0]["action"][2]["variables"]["plan"]
+    T_PLAN = mall(cfg, "plan")
     env = ny_env()
     today = datetime.datetime(2026, 12, 21, tzinfo=TZ)
     env.globals["today_at"] = lambda: today
@@ -253,10 +262,62 @@ def test_aterhamtning_vv():
     print("[återhämtning/VV] 4 fall testade")
 
 
+# ------------------------------------------------------------------ 6. väder
+def test_vader():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    T_PLAN = mall(cfg, "plan")
+    T_PROG = mall(cfg, "prognos")
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 21, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    inp = {"input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "3",
+           "input_number.vp_min_dyra_i_rad": "2", "input_number.vp_forvarm_timmar": "2",
+           "input_number.vp_vv_billiga": "3", "input_number.vp_dyr_marginal": "10",
+           "input_number.vp_forvarm_marginal": "15", "input_number.vp_aterhamtning_krav": "10",
+           "input_number.vp_vv_marginal": "20", "input_number.vp_kall_grans": "-5",
+           "input_number.vp_ingen_sankning_under": "-15", "input_number.vp_kyla_forvarm": "5"}
+    env.globals["states"] = lambda e: inp.get(e, "unknown")
+
+    # Prognossvar i HA:s format
+    svar = {"weather.forecast_hem": {"forecast": [
+        {"datetime": (today + datetime.timedelta(hours=h)).isoformat(), "temperature": -3.5 - h / 10}
+        for h in range(3)]}}
+    prog = eval(env.from_string(T_PROG).render(vader=svar))
+    if len(prog) != 3 or prog[0]["ts"] != h0 or prog[0]["t"] != -3.5:
+        FEL.append(f"Väder: prognosen tolkas fel: {prog[:1]}")
+
+    pris = [1.5] * 58
+    for h, p in {16: 2.0, 17: 3.0, 18: 3.0, 19: 3.0, 20: 1.4, 21: 1.4, 22: 1.4}.items():
+        pris[h + 10] = p
+    pr = [{"ts": h0 - 10 + i, "p": p} for i, p in enumerate(pris)]
+
+    def plan(temp_fn):
+        prognos = [{"ts": h0 + i, "t": temp_fn(i)} for i in range(-10, 48)]
+        return {p["ts"] - h0: p for p in eval(env.from_string(T_PLAN).render(priser=pr, prognos=prognos))}
+
+    mild = [h for h, p in plan(lambda i: 3).items() if p["lage"] == "dyr"]
+    kallt = [h for h, p in plan(lambda i: -8).items() if p["lage"] == "dyr"]
+    mkallt = [h for h, p in plan(lambda i: -18).items() if p["lage"] == "dyr"]
+    if len(mild) != 3:
+        FEL.append(f"Väder: 3 dyra timmar väntat vid +3 °C, fick {mild}")
+    if not (1 <= len(kallt) <= 2):
+        FEL.append(f"Väder: högst 2 dyra i rad väntat vid -8 °C, fick {kallt}")
+    if mkallt:
+        FEL.append(f"Väder: inga dyra timmar väntat vid -18 °C, fick {mkallt}")
+    # Temperaturfall: 0 °C nu, -8 °C från kl 8 -> förvärm kl 3-6 (billigt)
+    fall = plan(lambda i: 0 if i < 8 else -8)
+    if not any(fall[h]["lage"] == "forvarm" for h in range(2, 8)):
+        FEL.append("Väder: förvärmning väntad före temperaturfall")
+    if fall[30]["lage"] == "forvarm":
+        FEL.append("Väder: ingen förvärmning väntad när temperaturen är stabil")
+    print("[väder] 6 fall testade")
+
+
 # ------------------------------------------------------------ 4. blocklängd
 def test_blocklangd():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
-    T_PLAN = cfg["template"][0]["action"][2]["variables"]["plan"]
+    T_PLAN = mall(cfg, "plan")
     env = ny_env()
     today = datetime.datetime(2026, 12, 20, tzinfo=TZ)
     env.globals["today_at"] = lambda: today
@@ -297,6 +358,7 @@ if __name__ == "__main__":
     test_styrbeslut()
     test_blocklangd()
     test_aterhamtning_vv()
+    test_vader()
     if FEL:
         print("\nFEL:")
         for f in FEL:

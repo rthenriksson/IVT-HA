@@ -167,9 +167,10 @@ views:
               {%- set nu = (as_timestamp(now()) // 3600) | int -%}
               {%- set ikon = {'dyr':'🔴','forvarm':'🟠','normal':'🟢'} -%}
               {%- set text = {'dyr':'dyr','forvarm':'förvärm','normal':''} -%}
-              {%- set ns = namespace(r=['| | Tid | Pris | | |', '|:-:|:--|--:|:--|:-:|']) -%}
+              {%- set ns = namespace(r=['| | Tid | Pris | Ute | | |', '|:-:|:--|--:|--:|:--|:-:|']) -%}
               {%- for p in plan if p.ts >= nu and p.ts < nu + 24 -%}
-                {%- set rad = '| %s | %02d:00 | %.2f | %s | %s |' % (ikon.get(p.lage,'⚪'), p.h, p.p, text.get(p.lage, p.lage), '💧' if p.vv else '') -%}
+                {%- set ute = ('%.0f°' % p.ute) if p.ute is number else '' -%}
+                {%- set rad = '| %s | %02d:00 | %.2f | %s | %s | %s |' % (ikon.get(p.lage,'⚪'), p.h, p.p, ute, text.get(p.lage, p.lage), '💧' if p.vv else '') -%}
                 {%- set ns.r = ns.r + [rad.replace('| %02d:00 |' % p.h, '| **%02d:00** |' % p.h) if p.ts == nu else rad] -%}
               {%- endfor -%}
               {{ ns.r | join('\n') }}
@@ -348,6 +349,35 @@ views:
             name: VV aldrig Eko+ under · 40 °C
             icon: mdi:water-thermometer-outline
             color: blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 12}
+          - type: heading
+            heading: Väder
+            heading_style: subtitle
+            badges:
+              - type: entity
+                entity: sensor.vp_elplan
+                state_content: vader_ok
+                icon: mdi:weather-partly-cloudy
+          - type: tile
+            entity: input_number.vp_kall_grans
+            name: Kallt under · −5 (max 2 i rad)
+            icon: mdi:snowflake
+            color: light-blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_ingen_sankning_under
+            name: Ingen sänkning under · −15
+            icon: mdi:snowflake-alert
+            color: light-blue
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_kyla_forvarm
+            name: Förvärm vid temp.fall · 5 K
+            icon: mdi:thermometer-chevron-down
+            color: orange
             features: [{type: numeric-input, style: buttons}]
             grid_options: {columns: 12}
           - type: tile

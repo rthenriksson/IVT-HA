@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.4 – 2026-12-20
+- **Väderprognos** (första weather-entiteten, timprognos):
+  - under *VP kallt ute* (−5 °C) högst 2 dyra timmar i rad,
+  - under *VP ingen sänkning under utetemp* (−15 °C) inga dyra timmar,
+  - förvärmning när snittet kommande 6 h är minst *VP förvärm inför temperaturfall* (5 K)
+    kallare än nu och priset inte är över snittet.
+  Utan prognos fungerar allt som tidigare; `vader_ok` på `sensor.vp_elplan`.
+- **Max i rad väljer de dyraste timmarna:** en för lång följd kortas till det dyraste
+  sammanhängande fönstret (tidigare de första K timmarna, vilket kunde behålla en billigare
+  timme och släppa en dyrare). Resten prövas som egna block.
+- Panel: väderreglage, prognosstatus och kolumnen *Ute* i plantabellen.
+- Test: 6 nya väderfall; testerna hittar mallarna på namn i stället för position.
+
 ## v2.3 – 2026-12-20
 - **Återhämtningskrav:** ett dyrt block behålls bara om snittpriset lika många timmar efter
   blocket är minst *VP krav prisfall efter dyrt block* (10 %) / blockets längd lägre.
