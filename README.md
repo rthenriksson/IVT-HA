@@ -36,7 +36,7 @@ Tibber ──► sensor.vp_elplan ──► sensor.vp_lage ──► automation 
 Entiteter från EMS-ESP som används (standardnamn):
 `number.thermostat_hc1_manualtemp`, `sensor.thermostat_hc1_currtemp`, `select.thermostat_dhw_mode`,
 `switch.boiler_auxheateroff`, `sensor.boiler_outdoortemp`, `sensor.boiler_hpcurrpower`,
-`binary_sensor.boiler_hpcompon`, `sensor.boiler_totalcompstarts`, `sensor.boiler_nrgsuppheating`,
+`sensor.boiler_hpcompspd`, `sensor.boiler_hpactivity`, `sensor.boiler_totalcompstarts`, `sensor.boiler_nrgsuppheating`,
 `sensor.boiler_nrgconscompheating`, `sensor.boiler_dhw_nrgsupp`, `sensor.boiler_dhw_nrgconscomp`,
 `sensor.boiler_auxelecheatnrgconstotal` m.fl. (se filerna).
 

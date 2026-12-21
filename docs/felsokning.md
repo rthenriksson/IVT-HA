@@ -29,6 +29,7 @@ Saker som stötts på under uppbyggnaden – värda att kolla först.
 | COP `okänd` | Kräver ≥ 3 kWh in sedan dygnsstart | Vänta; kolla `sensor.vp_raknare_dygnsstart` |
 | Besparing negativ | Mer förbrukning än snittet under dyra timmar | Inte ett fel – se README "Uppföljning" |
 | Besparing 0 första timmen | Första körningen sparar bara startpunkt | Normalt |
+| Starter 1 h/24 h och gångtid står på 0 | `binary_sensor.boiler_hpcompon` slår aldrig om på denna IVT | Fixat i v2.5: egen `binary_sensor.vp_kompressor_gar` (varvtal > 0) |
 
 ## Home Assistant i Docker
 
