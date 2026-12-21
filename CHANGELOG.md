@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.6 – 2026-12-21
+- Ett dyrt block godkänns nu också om värmen kan köpas **före** blocket: någon av
+  förvärmningstimmarna är minst förvärmmarginalen (15 %) billigare än blockets snitt.
+  Tidigare krävdes alltid att timmarna **efter** var billigare, så t.ex. en morgontopp
+  08–09 med lika dyrt efteråt men billigt kl. 06 föll bort. Nu blir det förvärm 06,
+  dyrt 08–09.
+- Test: nytt fall (billigt före, lika dyrt efter); fallet "slopas" kräver nu dyrt både
+  före och efter.
+
 ## v2.5 – 2026-12-21
 - Ny `binary_sensor.vp_kompressor_gar` (kompressorvarvtal > 0, fördröjt av 90 s).
   `binary_sensor.boiler_hpcompon` slår aldrig om på denna pump, så starter 1 h/24 h,
