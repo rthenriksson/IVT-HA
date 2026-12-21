@@ -270,7 +270,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_number.vp_forvarm_hojning
-            name: Förvärmning · 1
+            name: Förvärmning · 0,5
             icon: mdi:arrow-up-bold
             color: orange
             features: [{type: numeric-input, style: buttons}]
@@ -330,6 +330,13 @@ views:
             color: orange
             features: [{type: numeric-input, style: buttons}]
             grid_options: {columns: 6}
+          - type: tile
+            entity: input_select.vp_vv_normallage
+            name: VV normalläge
+            icon: mdi:water-boiler
+            color: blue
+            features: [{type: select-options}]
+            grid_options: {columns: 12}
           - type: tile
             entity: input_number.vp_vv_marginal
             name: VV bara om under snitt · 20 %
