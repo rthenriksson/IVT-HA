@@ -63,7 +63,7 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP bas rumstemp | 20 °C | Normalt börvärde |
 | VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
 | VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
-| VP förvärmning höjning | 1 K | Börvärde + 1 före dyrt block |
+| VP förvärmning höjning | 0,5 K | Börvärde + 0,5 före dyrt block. 1 K flyttar framledningen ~8 °C, vilket kostar mycket COP |
 | VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är marginalen nedan |
 | VP max dyra timmar i rad | 3 | Därefter minst en normal timme |
 | VP minst dyra timmar i rad | 2 | Ensam dyr timme förlängs med lika dyr granne eller blir normal |
@@ -71,9 +71,10 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
+| VP varmvatten normalläge | Eko+ | Läget när priset varken är dyrt eller billigt (Eko+ 48 °C / Eko 50 °C) |
 | VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
 | VP varmvatten bara om billigare än snitt med | 20 % | Komfort (56 °C) ger sämre COP – lönar sig bara vid stor prisskillnad |
-| VP varmvatten lägsta tanktemp | 40 °C | Under detta aldrig Eko+ (varmvattenskydd) |
+| VP varmvatten lägsta tanktemp | 40 °C | Under detta används normalläget i dyra timmar i stället för Eko+. Med normalläge Eko+ gäller pumpens egen gräns (~36 °C) |
 | VP kallt ute under | −5 °C | Under detta högst 2 dyra timmar i rad |
 | VP ingen sänkning under utetemp | −15 °C | Inga dyra timmar alls |
 | VP förvärm inför temperaturfall på | 5 K | Förvärm om snittet kommande 6 h är så mycket kallare (0 = av) |
@@ -88,10 +89,11 @@ tidigare hämtade priser, som sparas i attributet `priser` på `sensor.vp_elplan
 omstart). Kvartspriser räknas om till timmedel. Hämtning varje timme hh:02 samt 13:20 och 13:45.
 
 **Väder.** Timprognos från första `weather`-entiteten (t.ex. Met.no) via `weather.get_forecasts`.
+Prognosen börjar ofta på nästa timme, så hämtade timmar sparas i attributet `prognos`.
 Utan prognos fungerar allt som tidigare (`vader_ok: false` på `sensor.vp_elplan`).
 
-**Tid.** Varje timme identifieras med tidsstämpel (`ts` = hela timmar sedan 1970) – inga
-problem vid midnatt eller sommartid.
+**Tid.** Varje timme identifieras med tidsstämpel (`ts` = hela timmar sedan 1970).
+Klocktimme och prisdygn räknas i lokal tid, testat runt midnatt och båda tidsomställningarna.
 
 **Prisdygn 14:00–14:00.** Morgondagens priser publiceras ~13, så när ett prisdygn börjar är det
 helt känt. Ett ofullständigt (framtida) prisdygn jämförs preliminärt med de 24 senast kända
@@ -115,16 +117,16 @@ timmarna och räknas om när priserna kommer.
   än nu och priset inte ligger över snittet.
 - `normal` – övrigt.
 - Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet, och bara om de ligger minst
-  V % under snittet. Annars Eko hela dygnet.
+  V % under snittet. Annars normalläget.
 
 **Styrning** (bara när *VP prisstyrning aktiv* är på; skriver bara vid ändring, ca 4–8 ggr/dygn)
 
 | Läge | Börvärde (`manualtemp`) | Varmvatten* | Elpatron** |
 |---|---|---|---|
-| normal | bas | Eko (Komfort om VV-timme) | tillåten |
-| forvarm | bas + höjning | Eko (Komfort om VV-timme) | tillåten |
-| dyr | bas − sänkning (om rum ≥ min) | Eko+ (Eko om tanken < lägsta) | blockerad om ute > gräns |
-| okand (inga priser) | bas | Eko | tillåten |
+| normal | bas | normalläge (Komfort om VV-timme) | tillåten |
+| forvarm | bas + höjning | normalläge (Komfort om VV-timme) | tillåten |
+| dyr | bas − sänkning (om rum ≥ min) | Eko+ (normalläge om tanken < lägsta) | blockerad om ute > gräns |
+| okand (inga priser) | bas | normalläge | tillåten |
 
 \* om *VP styr varmvatten* är på. \*\* om *VP blockera eltillskott* är på.
 Varje ändring loggas i loggboken med läge, pris och rumstemp.
@@ -134,8 +136,9 @@ automationen tillbaka det inom 15 min.
 
 ## Uppföljning
 
-- **Besparing** = kWh × prisdygnets snitt − kWh × timpris. Visar vad tidsförflyttningen tjänar,
-  inte ändrad total förbrukning.
+- **Besparing** = kWh × prisdygnets snitt − kWh × timpris. Visar hur förbrukningen ligger mot
+  priset, **inte** styrningens effekt: den blir plus även när styrningen inte gör något.
+  Styrningens effekt kräver ett A/B-test.
 - **COP per dygn** ur pumpens egna räknare (hela kWh → ±5 % per dygn; titta på flera dygn och
   jämför vid samma utetemp). Dygnsvärdet sparas 23:59:50 tillsammans med utetemp,
   tempdiff, designtemp, offset och antal starter.
@@ -149,10 +152,11 @@ automationen tillbaka det inom 15 min.
 | EMS-ESP/MQTT borta | Inga skrivningar. Pumpen går på senast skrivna värden. Notis efter 15 min, synk direkt när kontakten är tillbaka |
 | Tibber svarar inte | Planen fortsätter på sparade priser. Saknas priser för timmen: läge `okand` → grundläge, notis efter 30 min |
 | Rumstemp saknas | Räknas som för kallt → ingen sänkning |
-| Varmvattnet sjunker | Under *VP varmvatten lägsta tanktemp* används aldrig Eko+. Styrningen väljer aldrig läge "av", så pumpens egen laddning fungerar alltid. Notis om tanken ligger 5 °C under gränsen i 20 min |
-| Tanktemp saknas | Räknas som låg → ingen Eko+ |
+| Rummet för kallt i dyrt block | Sänkningen släpps vid min och återkommer först vid min + 0,3 °C |
+| Varmvattnet sjunker | Under *VP varmvatten lägsta tanktemp* används normalläget i stället för Eko+. Styrningen väljer aldrig läge "av", så pumpens egen laddning fungerar alltid. Notis om tanken ligger 5 °C under gränsen i 20 min |
+| Tanktemp saknas | Räknas som låg → normalläget |
 | HA nere | Pumpen går på senast skrivna värden (värsta fall 1 °C lägre börvärde tills HA är tillbaka) |
-| Prisstyrningen slås av | Börvärde = bas, VV = Eko, elpatron tillåten |
+| Prisstyrningen slås av | Det automationen styrt återställs (börvärde = bas, VV = normalläge, elpatron tillåten), även om EMS-ESP var borta just då. Det den inte styrt rörs inte |
 
 ## Kontroll efter installation
 
@@ -168,7 +172,12 @@ automationen tillbaka det inom 15 min.
 ```bash
 pip install pyyaml jinja2
 python tests/test_vp.py
+
+pip install pytest-homeassistant-custom-component
+pytest tests/test_ha.py
 ```
+
+`test_ha.py` kör automationen i en riktig Home Assistant med låtsad pump, Tibber och väder.
 
 Körs automatiskt i GitHub Actions vid varje push/PR. Simuleringen kör planlogiken timme för
 timme i tre dygn för fem prisprofiler (kvartspriser, Tibbers publiceringstid, Tibber-avbrott)
@@ -178,8 +187,8 @@ och jämför med ett facit där alla priser är kända.
 
 - Första dygnet efter installation saknas sparade priser från dagen före → förmiddagens
   beslut kan avvika. Därefter korrekt.
-- Rumstempskyddet har ingen hysteres: ligger rummet precis kring min-gränsen kan börvärdet
-  växla under ett dyrt block.
+- Simuleringens facit använder samma planlogik. Den hittar saknade data, inte tankefel –
+  reglerna testas i stället med egna fall.
 - Besparingen fångar inte ändrad total förbrukning (se COP/kWh vid samma utetemp).
 - Kompressorenergi integreras från `hpcurrpower` (bara kompressorn, inte cirkulationspumpar
   eller elpatron).

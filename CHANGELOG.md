@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.7 – 2026-12-21
+- **Köldskydd och kylförvärmning:** prognosen börjar ofta på nästa timme, så innevarande timme
+  saknade utetemp. Då kunde värmen sänkas trots −18 °C, och förvärmning inför kyla uteblev.
+  Hämtade prognostimmar sparas nu.
+- **Avslagen styrning återställer alltid:** slogs den av medan EMS-ESP var borta låg det sänkta
+  börvärdet kvar. Tre interna hjälpare (*VP internt – …*) minns vad som ska återställas.
+- **Eget varmvattenläge respekteras:** ny *VP varmvatten normalläge* (Eko+/Eko). Det automationen
+  inte har styrt rörs inte när styrningen slås av.
+- **Rumsskydd med hysteres:** släpper vid min, sänker igen först vid min + 0,3 °C. Reagerar direkt.
+- **Sommartid:** rätt klocktimme och prisdygn på omställningsdygnen.
+- Rekommenderad förvärmning 1 → 0,5 K.
+- Nya tester i riktig Home Assistant (`tests/test_ha.py`), även i GitHub Actions.
+- Dokumentation: värmekurva 53/0, flödet utrett, ΔT och tyst drift strukna.
+
 ## v2.6 – 2026-12-21
 - Ett dyrt block godkänns nu också om värmen kan köpas **före** blocket: någon av
   förvärmningstimmarna är minst förvärmmarginalen (15 %) billigare än blockets snitt.

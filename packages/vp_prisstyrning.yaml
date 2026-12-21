@@ -1,5 +1,5 @@
 # =====================================================================
-#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2
+#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.7
 #  Fil: /config/packages/vp_prisstyrning.yaml
 #  Kräver i configuration.yaml:
 #    homeassistant:
@@ -10,7 +10,7 @@
 #    Tibber ger bara idag + imorgon, så hämtade priser SPARAS i attributet
 #    "priser" på sensor.vp_elplan och slås ihop vid varje hämtning.
 #  - Alla timmar identifieras med tidsstämpel (ts = hela timmar sedan 1970),
-#    så midnatt och sommartid ställer inte till det.
+#    och klocktid räknas i lokal tid, så midnatt och sommartid ställer inte till det.
 #  - Prisdygn = 14:00–14:00. Morgondagens priser publiceras ~13, så när ett
 #    prisdygn börjar är hela dygnet känt. Ett ännu ofullständigt prisdygn
 #    (framtid) jämförs preliminärt med de 24 senast kända timmarna.
@@ -19,7 +19,8 @@
 #    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h.
 #    Ett dyrt block behålls bara om värmen kan köpas billigare någon annan
 #    gång: priset lika många timmar efteråt är minst Q/längd lägre, ELLER
-#    någon av förvärmningstimmarna före är minst förvärmmarginalen billigare. Timmarna före ett dyrt block = "forvarm" om de är minst
+#    någon av förvärmningstimmarna före är minst förvärmmarginalen billigare.
+#    Timmarna före ett dyrt block = "forvarm" om de är minst
 #    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
 #    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
 #  - Väder (första weather-entiteten, timprognos): under "kallt ute" högst
@@ -29,13 +30,16 @@
 #
 #  STYR (bara när VP prisstyrning aktiv = på)
 #    number.thermostat_hc1_manualtemp  rumsbörvärde (VK1 måste stå i Manuell)
-#    select.thermostat_dhw_mode        Komfort / Eko / Eko+   (om VV-styrning på)
+#    select.thermostat_dhw_mode        Komfort / normalläge / Eko+  (om VV-styrning på)
 #    switch.boiler_auxheateroff        blockera eltillskott   (om den är på)
 #
 #  FELSÄKERT
-#    - Okänt läge (inga priser)            -> basbörvärde, Eko, eltillskott tillåtet
+#    - Okänt läge (inga priser)            -> basbörvärde, VV normalläge, eltillskott tillåtet
 #    - Rumstemp saknas eller under min     -> ingen sänkning
+#    - Rum under min i dyrt block          -> släpp; sänk igen först vid min + 0,3
 #    - EMS-ESP borta 15 min                -> notis; synkar direkt när den är tillbaka
+#    - Styrning avslagen                   -> det automationen ändrat återställs, även
+#      om EMS-ESP var borta just då. Det den inte har styrt rörs aldrig.
 #  Ändra grundtemperaturen via "VP bas rumstemp", inte direkt på pumpen –
 #  annars skriver automationen tillbaka värdet inom 15 min.
 # =====================================================================
@@ -50,6 +54,23 @@ input_boolean:
   vp_styr_eltillskott:
     name: VP blockera eltillskott dyra timmar
     icon: mdi:lightning-bolt-outline
+  # Interna minnen: vad automationen styr just nu och ska återställa. Rör inte.
+  vp_intern_temp:
+    name: VP internt – styr börvärde
+    icon: mdi:cog
+  vp_intern_vv:
+    name: VP internt – styr varmvatten
+    icon: mdi:cog
+  vp_intern_el:
+    name: VP internt – styr elpatron
+    icon: mdi:cog
+
+# Vanligt varmvattenläge när priset varken är dyrt eller billigt
+input_select:
+  vp_vv_normallage:
+    name: VP varmvatten normalläge
+    icon: mdi:water-boiler
+    options: ["Eko+", "Eko"]
 
 # Nya input_number startar på sitt min-värde – sätt värdena (förslag i
 # kommentaren) under Inställningar → Hjälpare innan styrningen slås på.
@@ -68,7 +89,7 @@ input_number:
     step: 0.5
     unit_of_measurement: "°C"
     mode: box
-  vp_forvarm_hojning:         # förslag 1
+  vp_forvarm_hojning:         # förslag 0.5
     name: VP förvärmning höjning
     min: 0
     max: 2
@@ -82,7 +103,7 @@ input_number:
     step: 0.5
     unit_of_measurement: "K"
     mode: box
-  vp_antal_dyra:              # förslag 3
+  vp_antal_dyra:              # förslag 6
     name: VP antal dyra timmar per dygn
     min: 0
     max: 8
@@ -219,7 +240,7 @@ template:
         response_variable: vader
         continue_on_error: true
       - variables:
-          prognos: >
+          prognos_ny: >
             {%- set rader = ((vader.values() | list | first).forecast | default([]))
                  if vader is defined and vader else [] %}
             {%- set ns = namespace(l=[]) %}
@@ -228,6 +249,15 @@ template:
                                       't': r.temperature | float(0)}] %}
             {%- endfor %}
             {{ ns.l }}
+      # Prognosen börjar ofta på nästa timme. Tidigare hämtade timmar sparas därför,
+      # så att innevarande timme alltid har en utetemperatur.
+      - variables:
+          prognos: >
+            {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
+            {%- set nya_ts = prognos_ny | map(attribute='ts') | list %}
+            {%- set gamla = (state_attr('sensor.vp_elplan', 'prognos') or [])
+                  | rejectattr('ts', 'in', nya_ts) | selectattr('ts', 'ge', h0 - 10) | list %}
+            {{ (gamla + prognos_ny) | selectattr('ts', 'lt', h0 + 50) | sort(attribute='ts') }}
       # 1) Nya priser (timmedel) + tidigare sparade -> priser [{ts, p}]
       - variables:
           priser: >
@@ -265,17 +295,22 @@ template:
             {%- set prog = prognos if prognos is defined else [] %}
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set tp = namespace(l=[]) %}
-            {%- for x in priser if x.ts - h0 >= -10 and x.ts - h0 < 48 %}
-              {%- set i = x.ts - h0 %}
+            {%- for x in priser if x.ts - h0 >= -10 and x.ts - h0 < 49 %}
               {%- set u = prog | selectattr('ts', 'eq', x.ts) | map(attribute='t') | list %}
-              {%- set tp.l = tp.l + [{'ts': x.ts, 'h': i % 24, 'b': (i - 14) // 24, 'p': x.p,
+              {#- Timmar strax före prognosens början får prognosens första värde #}
+              {%- if not u and prog and 0 < prog[0].ts - x.ts <= 12 %}{%- set u = [prog[0].t] %}{%- endif %}
+              {#- h = lokal klocktimme, b = datumet då prisdygnet 14-14 började #}
+              {%- set h = (x.ts * 3600) | timestamp_custom('%H', true) | int %}
+              {%- set b = ((x.ts - (0 if h >= 14 else h + 2)) * 3600) | timestamp_custom('%Y-%m-%d', true) %}
+              {%- set tp.l = tp.l + [{'ts': x.ts, 'h': h, 'b': b, 'p': x.p,
                                       'ute': u[0] if u else none}] %}
             {%- endfor %}
             {%- set alla = tp.l %}
             {%- set ns = namespace(l=[]) %}
             {%- for t in alla %}
               {%- set dag = alla | selectattr('b', 'eq', t.b) | list %}
-              {%- if dag | count < 24 %}
+              {#- Komplett = 14-13 finns (23 h när sommartiden börjar) #}
+              {%- if dag | count < 23 or dag[0].h != 14 or dag[-1].h != 13 %}
                 {%- set max_ts = alla | map(attribute='ts') | max %}
                 {%- set dag = alla | selectattr('ts', 'gt', max_ts - 24) | list %}
               {%- endif %}
@@ -426,9 +461,10 @@ template:
         attributes:
           uppdaterad: "{{ now().isoformat() }}"
           tibber_ok: "{{ svar is defined and svar.prices is defined and (svar.prices | count) > 0 }}"
-          vader_ok: "{{ prognos | count > 0 }}"
+          vader_ok: "{{ prognos_ny | count > 0 }}"
           plan: "{{ plan }}"
           priser: "{{ priser }}"
+          prognos: "{{ prognos }}"
 
   # ------------------------------------------------------------------
   # Läge för innevarande timme (slås upp på tidsstämpel)
@@ -467,49 +503,33 @@ automation:
     triggers:
       - trigger: state
         entity_id: sensor.vp_lage
-        id: styr
       - trigger: state
         entity_id: sensor.vp_lage
         attribute: varmvatten_billig
-        id: styr
       - trigger: time_pattern
         minutes: "/15"
-        id: styr
       - trigger: homeassistant
         event: start
-        id: styr
       - trigger: state                      # EMS-ESP tillbaka efter avbrott
         entity_id: number.thermostat_hc1_manualtemp
-        from: unavailable
-        id: styr
+        from: ["unavailable", "unknown"]
       - trigger: state
         entity_id:
           - input_boolean.vp_prisstyrning
           - input_boolean.vp_styr_varmvatten
           - input_boolean.vp_styr_eltillskott
           - input_number.vp_bas_rumstemp
+          - input_number.vp_min_rumstemp
           - input_number.vp_dyr_sankning
           - input_number.vp_forvarm_hojning
-        id: styr
+          - input_number.vp_vv_min_tank
+          - input_select.vp_vv_normallage
+      - trigger: numeric_state                  # rumsskydd
+        entity_id: sensor.thermostat_hc1_currtemp
+        below: input_number.vp_min_rumstemp
       - trigger: numeric_state                  # varmvattenskydd
         entity_id: sensor.boiler_dhw_curtemp
         below: input_number.vp_vv_min_tank
-        id: styr
-      - trigger: state
-        entity_id: input_number.vp_vv_min_tank
-        id: styr
-      - trigger: state
-        entity_id: input_boolean.vp_prisstyrning
-        to: "off"
-        id: av
-      - trigger: state
-        entity_id: input_boolean.vp_styr_varmvatten
-        to: "off"
-        id: av_vv
-      - trigger: state
-        entity_id: input_boolean.vp_styr_eltillskott
-        to: "off"
-        id: av_el
     variables:
       lage: "{{ states('sensor.vp_lage') }}"
       bas: "{{ states('input_number.vp_bas_rumstemp') | float(20) }}"
@@ -517,7 +537,9 @@ automation:
       rum: "{{ states('sensor.thermostat_hc1_currtemp') | float(0) }}"
       minrum: "{{ states('input_number.vp_min_rumstemp') | float(19.5) }}"
       ute: "{{ states('sensor.boiler_outdoortemp') | float(-99) }}"
-      for_kallt: "{{ rum < minrum }}"
+      # Hysteres: pågående sänkning släpps vid min, ny sänkning kräver min + 0,3
+      sankt_nu: "{{ states('number.thermostat_hc1_manualtemp') | float(99) < bas - 0.01 }}"
+      for_kallt: "{{ rum < (minrum if sankt_nu else minrum + 0.3) }}"
       mal_temp: >
         {%- if lage == 'forvarm' %}{{ bas + states('input_number.vp_forvarm_hojning') | float(0) }}
         {%- elif lage == 'dyr' and not for_kallt %}{{ bas - states('input_number.vp_dyr_sankning') | float(0) }}
@@ -525,45 +547,28 @@ automation:
       blockera_el: >
         {{ lage == 'dyr' and not for_kallt
            and ute > states('input_number.vp_eltillskott_min_ute') | float(-5) }}
-      # Tanktemp saknas räknas som låg -> aldrig Eko+ (pumpen laddar då på vanligt sätt)
+      # Tanktemp saknas räknas som låg -> normalläget i stället för Eko+
       tank: "{{ states('sensor.boiler_dhw_curtemp') | float(0) }}"
       tank_lag: "{{ tank < states('input_number.vp_vv_min_tank') | float(40) }}"
+      vv_normal: "{{ states('input_select.vp_vv_normallage') if states('input_select.vp_vv_normallage') in ['Eko', 'Eko+'] else 'Eko' }}"
       vv_lage: >
-        {%- if lage == 'okand' %}Eko
+        {%- if lage == 'okand' %}{{ vv_normal }}
         {%- elif state_attr('sensor.vp_lage', 'varmvatten_billig') %}Komfort
         {%- elif lage == 'dyr' and not tank_lag %}Eko+
-        {%- else %}Eko{%- endif %}
+        {%- else %}{{ vv_normal }}{%- endif %}
       ems_ok: "{{ states('number.thermostat_hc1_manualtemp') not in ['unavailable', 'unknown'] }}"
     conditions:
       - "{{ ems_ok }}"
     actions:
+      # Rumsbörvärde – skriv bara vid ändring
       - choose:
-          - conditions: "{{ trigger.id == 'av' }}"
-            sequence:
-              - action: number.set_value
-                target: {entity_id: number.thermostat_hc1_manualtemp}
-                data: {value: "{{ bas }}"}
-              - action: switch.turn_off
-                target: {entity_id: switch.boiler_auxheateroff}
-              - action: select.select_option
-                target: {entity_id: select.thermostat_dhw_mode}
-                data: {option: "Eko"}
-          - conditions: "{{ trigger.id == 'av_vv' }}"
-            sequence:
-              - action: select.select_option
-                target: {entity_id: select.thermostat_dhw_mode}
-                data: {option: "Eko"}
-          - conditions: "{{ trigger.id == 'av_el' }}"
-            sequence:
-              - action: switch.turn_off
-                target: {entity_id: switch.boiler_auxheateroff}
           - conditions:
-              - "{{ trigger.id == 'styr' }}"
               - condition: state
                 entity_id: input_boolean.vp_prisstyrning
                 state: "on"
             sequence:
-              # Rumsbörvärde – skriv bara vid ändring
+              - action: input_boolean.turn_on
+                target: {entity_id: input_boolean.vp_intern_temp}
               - if: "{{ (states('number.thermostat_hc1_manualtemp') | float(0) - mal_temp | float) | abs > 0.01 }}"
                 then:
                   - action: number.set_value
@@ -576,21 +581,64 @@ automation:
                       message: >
                         börvärde {{ mal_temp }} °C (läge {{ lage }}, pris {{ state_attr('sensor.vp_lage', 'pris') }},
                         rum {{ rum }} °C{{ ', för kallt – ingen sänkning' if lage == 'dyr' and for_kallt else '' }})
-              # Eltillskott
-              - if:
-                  - condition: state
-                    entity_id: input_boolean.vp_styr_eltillskott
-                    state: "on"
-                  - "{{ is_state('switch.boiler_auxheateroff', 'on') != blockera_el }}"
+          # Avslagen: återställ, och släpp minnet först när pumpen bekräftat värdet
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.vp_intern_temp
+                state: "on"
+            sequence:
+              - action: number.set_value
+                target: {entity_id: number.thermostat_hc1_manualtemp}
+                data: {value: "{{ bas }}"}
+              - wait_template: "{{ (states('number.thermostat_hc1_manualtemp') | float(0) - bas | float) | abs < 0.01 }}"
+                timeout: "00:00:30"
+              - if: "{{ wait.completed }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target: {entity_id: input_boolean.vp_intern_temp}
+      # Eltillskott
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.vp_prisstyrning
+                state: "on"
+              - condition: state
+                entity_id: input_boolean.vp_styr_eltillskott
+                state: "on"
+            sequence:
+              - action: input_boolean.turn_on
+                target: {entity_id: input_boolean.vp_intern_el}
+              - if: "{{ is_state('switch.boiler_auxheateroff', 'on') != blockera_el }}"
                 then:
                   - action: "switch.turn_{{ 'on' if blockera_el else 'off' }}"
                     target: {entity_id: switch.boiler_auxheateroff}
-              # Varmvatten
-              - if:
-                  - condition: state
-                    entity_id: input_boolean.vp_styr_varmvatten
-                    state: "on"
-                  - "{{ states('select.thermostat_dhw_mode') != vv_lage }}"
+          # Avslagen: återställ, och släpp minnet först när pumpen bekräftat värdet
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.vp_intern_el
+                state: "on"
+            sequence:
+              - action: switch.turn_off
+                target: {entity_id: switch.boiler_auxheateroff}
+              - wait_template: "{{ is_state('switch.boiler_auxheateroff', 'off') }}"
+                timeout: "00:00:30"
+              - if: "{{ wait.completed }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target: {entity_id: input_boolean.vp_intern_el}
+      # Varmvatten
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.vp_prisstyrning
+                state: "on"
+              - condition: state
+                entity_id: input_boolean.vp_styr_varmvatten
+                state: "on"
+            sequence:
+              - action: input_boolean.turn_on
+                target: {entity_id: input_boolean.vp_intern_vv}
+              - if: "{{ states('select.thermostat_dhw_mode') != vv_lage }}"
                 then:
                   - action: select.select_option
                     target: {entity_id: select.thermostat_dhw_mode}
@@ -601,7 +649,22 @@ automation:
                       entity_id: select.thermostat_dhw_mode
                       message: >
                         varmvatten {{ vv_lage }} (läge {{ lage }}, pris {{ state_attr('sensor.vp_lage', 'pris') }},
-                        tank {{ tank }} °C{{ ', tanken låg – ingen Eko+' if lage == 'dyr' and tank_lag else '' }})
+                        tank {{ tank }} °C{{ ', tanken låg – normalläge' if lage == 'dyr' and tank_lag else '' }})
+          # Avslagen: återställ, och släpp minnet först när pumpen bekräftat värdet
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.vp_intern_vv
+                state: "on"
+            sequence:
+              - action: select.select_option
+                target: {entity_id: select.thermostat_dhw_mode}
+                data: {option: "{{ vv_normal }}"}
+              - wait_template: "{{ is_state('select.thermostat_dhw_mode', vv_normal) }}"
+                timeout: "00:00:30"
+              - if: "{{ wait.completed }}"
+                then:
+                  - action: input_boolean.turn_off
+                    target: {entity_id: input_boolean.vp_intern_vv}
 
   # ------------------------------------------------------------------
   # Övervakning

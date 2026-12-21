@@ -16,7 +16,11 @@ Tester för VP prisstyrning – körs utan Home Assistant.
 5. Återhämtning och varmvattenlönsamhet: dyrt block slopas om priset efteråt
    inte faller tillräckligt; VV-timmar bara när de är tydligt under snittet.
 6. Väder: prognosen tolkas, kallt ute ger högst 2 dyra i rad, mycket kallt
-   ingen sänkning, kommande temperaturfall ger förvärmning.
+   ingen sänkning, kommande temperaturfall ger förvärmning. Gäller även när
+   prognosen börjar först nästa timme.
+7. Sommartid: rätt klocktimme och rätt dyra timmar runt omställningarna.
+
+Automationen testas i en riktig Home Assistant i tests/test_ha.py.
 """
 import datetime
 import math
@@ -63,6 +67,8 @@ def ny_env():
     for namn in ("as_datetime", "as_local", "regex_replace"):
         env.filters[namn] = lambda v, *a, **k: v
     env.filters["as_timestamp"] = lambda v: v.timestamp()
+    env.filters["timestamp_custom"] = lambda v, fmt, local=True, *a: (
+        datetime.datetime.fromtimestamp(v, TZ).strftime(fmt))
     env.tests["number"] = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     env.globals["as_timestamp"] = lambda v: (
         datetime.datetime.fromisoformat(v) if isinstance(v, str) else v).timestamp()
@@ -178,12 +184,13 @@ def test_styrbeslut():
     v = cfg["automation"][0]["variables"]
     env = ny_env()
 
-    def kör(lage, rum, vv=False, ute="2", tank="48"):
+    def kör(lage, rum, vv=False, ute="2", tank="48", nu="20", normal="Eko"):
         st = {"sensor.vp_lage": lage, "input_number.vp_bas_rumstemp": "20",
               "sensor.thermostat_hc1_currtemp": rum, "input_number.vp_min_rumstemp": "19.5",
               "sensor.boiler_outdoortemp": ute, "input_number.vp_forvarm_hojning": "1",
               "input_number.vp_dyr_sankning": "1", "input_number.vp_eltillskott_min_ute": "-5",
-              "number.thermostat_hc1_manualtemp": "20", "sensor.boiler_dhw_curtemp": tank,
+              "number.thermostat_hc1_manualtemp": nu, "input_select.vp_vv_normallage": normal,
+              "sensor.boiler_dhw_curtemp": tank,
               "input_number.vp_vv_min_tank": "40"}
         env.globals["states"] = lambda e: st.get(e, "unknown")
         env.globals["state_attr"] = lambda e, a: vv
@@ -203,6 +210,10 @@ def test_styrbeslut():
         (("dyr", "20", False, "-8"), (19.0, "Eko+", False)),  # kallt ute -> elpatron tillåten
         (("dyr", "20", False, "2", "38"), (19.0, "Eko", True)),   # tanken låg -> ingen Eko+
         (("dyr", "20", False, "2", "unavailable"), (19.0, "Eko", True)),  # tanktemp saknas -> ingen Eko+
+        (("dyr", "19.6"), (20.0, "Eko+", False)),          # hysteres: ny sänkning kräver 19,8
+        (("dyr", "19.6", False, "2", "48", "19"), (19.0, "Eko+", True)),  # pågående hålls till 19,5
+        (("dyr", "19.4", False, "2", "48", "19"), (20.0, "Eko+", False)),  # släpps under 19,5
+        (("normal", "20", False, "2", "48", "20", "Eko+"), (20.0, "Eko+", False)),  # eget normalläge
     ]
     for args, väntat in fall:
         fick = kör(*args)
@@ -279,7 +290,7 @@ def test_aterhamtning_vv():
 def test_vader():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
     T_PLAN = mall(cfg, "plan")
-    T_PROG = mall(cfg, "prognos")
+    T_PROG = mall(cfg, "prognos_ny")
     env = ny_env()
     today = datetime.datetime(2026, 12, 21, tzinfo=TZ)
     env.globals["today_at"] = lambda: today
@@ -324,7 +335,43 @@ def test_vader():
         FEL.append("Väder: förvärmning väntad före temperaturfall")
     if fall[30]["lage"] == "forvarm":
         FEL.append("Väder: ingen förvärmning väntad när temperaturen är stabil")
-    print("[väder] 6 fall testade")
+    # Prognosen börjar på nästa timme: innevarande timme får inte bli "okänd" ute
+    def nu_lage(nu, temp_fn):
+        prognos = [{"ts": h0 + i, "t": temp_fn(i)} for i in range(nu + 1, 48)]
+        return {p["ts"] - h0: p for p in eval(
+            env.from_string(T_PLAN).render(priser=pr, prognos=prognos))}[nu]["lage"]
+    for h in (17, 18, 19):
+        if nu_lage(h, lambda i: -18) == "dyr":
+            FEL.append(f"Väder: sänkning kl {h} vid -18 °C när prognosen börjar nästa timme")
+    if nu_lage(6, lambda i: 0 if i < 8 else -8) != "forvarm":
+        FEL.append("Väder: förvärmning uteblev när prognosen börjar nästa timme")
+    # Tidigare hämtade timmar sparas och skrivs över av nya
+    env.globals["state_attr"] = lambda e, a: [{"ts": h0 + 5, "t": 1.0}, {"ts": h0 + 6, "t": 1.0}]
+    sparad = eval(env.from_string(mall(cfg, "prognos")).render(prognos_ny=[{"ts": h0 + 6, "t": -2.0}]))
+    if [x["t"] for x in sparad] != [1.0, -2.0]:
+        FEL.append(f"Väder: sparad prognos slås ihop fel: {sparad}")
+    print("[väder] 11 fall testade")
+
+
+# -------------------------------------------------------------- 7. sommartid
+def test_sommartid():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    env = ny_env()
+    env.globals["states"] = lambda e: "unknown"
+    for datum in ((2027, 3, 27), (2027, 3, 28), (2027, 3, 29), (2026, 10, 24), (2026, 10, 25), (2026, 10, 26)):
+        today = datetime.datetime(*datum, tzinfo=TZ)
+        env.globals["today_at"] = lambda: today
+        h0 = int(today.timestamp() // 3600)
+        slut = int((today + datetime.timedelta(days=2)).timestamp() // 3600)
+        # 2 kr alla timmar utom 17-19 lokal tid (3 kr) -> exakt de ska bli dyra
+        lok = lambda ts: datetime.datetime.fromtimestamp(ts * 3600, TZ)
+        pr = [{"ts": ts, "p": 3.0 if lok(ts).hour in (17, 18, 19) else 2.0} for ts in range(h0 - 10, slut)]
+        for x in eval(env.from_string(mall(cfg, "plan")).render(priser=pr, prognos=[])):
+            if x["h"] != lok(x["ts"]).hour:
+                FEL.append(f"Sommartid {datum}: visar {x['h']}, klockan är {lok(x['ts']).hour}")
+            if (x["lage"] == "dyr") != (x["h"] in (17, 18, 19)):
+                FEL.append(f"Sommartid {datum}: kl {x['h']} blev {x['lage']}")
+    print("[sommartid] 6 dygn testade")
 
 
 # ------------------------------------------------------------ 4. blocklängd
@@ -372,6 +419,7 @@ if __name__ == "__main__":
     test_blocklangd()
     test_aterhamtning_vv()
     test_vader()
+    test_sommartid()
     if FEL:
         print("\nFEL:")
         for f in FEL:
