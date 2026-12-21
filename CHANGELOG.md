@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.5 – 2026-12-21
+- Ny `binary_sensor.vp_kompressor_gar` (kompressorvarvtal > 0, fördröjt av 90 s).
+  `binary_sensor.boiler_hpcompon` slår aldrig om på denna pump, så starter 1 h/24 h,
+  gångtid och korta körningar stod på 0. Pumpens egen räknare (starter per dygn) påverkades inte.
+- Korta körningar loggar orsak från pumpens aktivitet (`sensor.boiler_hpactivity`) under
+  körningen i stället för ventillägen när den stannat.
+- Panel och README pekar på den nya sensorn.
+
 ## v2.4 – 2026-12-20
 - **Väderprognos** (första weather-entiteten, timprognos):
   - under *VP kallt ute* (−5 °C) högst 2 dyra timmar i rad,

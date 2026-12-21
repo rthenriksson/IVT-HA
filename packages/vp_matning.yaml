@@ -34,11 +34,12 @@ sensor:
     sampling_size: 2000
     precision: 1
 
-  # Kompressorstarter och gångtid ur binary_sensor.boiler_hpcompon
+  # Kompressorstarter och gångtid ur binary_sensor.vp_kompressor_gar
+  # (binary_sensor.boiler_hpcompon slår inte om på alla IVT-modeller)
   - platform: history_stats
     name: VP starter senaste timmen
     unique_id: vp_starter_1h
-    entity_id: binary_sensor.boiler_hpcompon
+    entity_id: binary_sensor.vp_kompressor_gar
     state: "on"
     type: count
     end: "{{ now() }}"
@@ -47,7 +48,7 @@ sensor:
   - platform: history_stats
     name: VP starter senaste dygnet
     unique_id: vp_starter_24h
-    entity_id: binary_sensor.boiler_hpcompon
+    entity_id: binary_sensor.vp_kompressor_gar
     state: "on"
     type: count
     end: "{{ now() }}"
@@ -56,7 +57,7 @@ sensor:
   - platform: history_stats
     name: VP kompressor gångtid idag
     unique_id: vp_gangtid_idag
-    entity_id: binary_sensor.boiler_hpcompon
+    entity_id: binary_sensor.vp_kompressor_gar
     state: "on"
     type: time
     start: "{{ today_at() }}"
@@ -110,6 +111,22 @@ utility_meter:
     net_consumption: true
 
 template:
+  # Kompressorn går = varvtal > 0. Fördröjt "av" 90 s mot korta nollor vid
+  # modulering. Attributet aktivitet sparar vad den senast gjorde
+  # (uppvärmning / varmvatten / avfrostning) så att det finns kvar när den stannar.
+  - binary_sensor:
+      - name: VP kompressor går
+        unique_id: vp_kompressor_gar
+        icon: mdi:fan
+        delay_off:
+          seconds: 90
+        availability: "{{ has_value('sensor.boiler_hpcompspd') }}"
+        state: "{{ states('sensor.boiler_hpcompspd') | float(0) > 0 }}"
+        attributes:
+          aktivitet: >
+            {%- set a = states('sensor.boiler_hpactivity') %}
+            {{ a if a not in ['av', 'unknown', 'unavailable'] else (this.attributes.aktivitet | default('okänd')) }}
+
   # 3) Kostnad: varje timme (hh:03) läggs förra timmens kWh × pris till.
   #    Faktisk = timpriset. Referens = prisdygnets snittpris, dvs. vad samma
   #    energi hade kostat utan att flyttas i tid.
@@ -279,18 +296,15 @@ automation:
     mode: queued
     triggers:
       - trigger: state
-        entity_id: binary_sensor.boiler_hpcompon
+        entity_id: binary_sensor.vp_kompressor_gar
         from: "on"
         to: "off"
     variables:
       minuter: >
         {{ ((trigger.to_state.last_changed - trigger.from_state.last_changed)
             .total_seconds() / 60) | round(1) }}
-      orsak: >
-        {%- if is_state('binary_sensor.boiler_dhw_3wayvalve', 'on')
-              or is_state('binary_sensor.boiler_dhw_charging', 'on') %}varmvatten
-        {%- elif is_state('binary_sensor.boiler_hp4way', 'on') %}avfrostning
-        {%- else %}värme{%- endif %}
+      # Vad kompressorn gjorde under körningen (pumpens egen aktivitet)
+      orsak: "{{ trigger.from_state.attributes.aktivitet | default('okänd') }}"
     conditions:
       - "{{ minuter < states('input_number.vp_kort_korning_min') | float(10) }}"
     actions:
@@ -300,7 +314,7 @@ automation:
       - action: logbook.log
         data:
           name: VP kompressor
-          entity_id: binary_sensor.boiler_hpcompon
+          entity_id: binary_sensor.vp_kompressor_gar
           message: >
             kort körning {{ minuter }} min ({{ orsak }}) –
             läge {{ states('sensor.vp_lage') }},

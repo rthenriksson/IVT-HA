@@ -137,7 +137,7 @@ views:
             color: blue
             grid_options: {columns: 6}
           - type: tile
-            entity: binary_sensor.boiler_hpcompon
+            entity: binary_sensor.vp_kompressor_gar
             name: Kompressor
             icon: mdi:fan
             color: cyan
@@ -188,7 +188,7 @@ views:
             entities:
               - entity: sensor.vp_lage
                 name: Läge
-              - entity: binary_sensor.boiler_hpcompon
+              - entity: binary_sensor.vp_kompressor_gar
                 name: Kompressor
               - entity: select.thermostat_dhw_mode
                 name: VV
@@ -638,7 +638,7 @@ views:
               entity_id:
                 - number.thermostat_hc1_manualtemp
                 - select.thermostat_dhw_mode
-                - binary_sensor.boiler_hpcompon
+                - binary_sensor.vp_kompressor_gar
 
   # ==================================================================
   - title: Pump
