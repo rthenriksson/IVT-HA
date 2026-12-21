@@ -104,10 +104,12 @@ timmarna och räknas om när priserna kommer.
   En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
   inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
   radiatorer men kostar två skrivningar).
-  **Återhämtning:** värmen som inte köps under blocket köps tillbaka direkt efteråt. Blocket
-  behålls bara om snittpriset lika många timmar efteråt är minst *krav/längd* lägre
-  (10 % → 1 h 10 %, 2 h 5 %, 3 h 3,3 %). Idé från nordpool-spot-cutoff-optimizer. Platta
-  prisdygn ger därför inga dyra block alls – det är avsiktligt.
+  **Före eller efter:** värmen som inte köps under blocket måste köpas en annan gång. Blocket
+  behålls om *antingen* snittpriset lika många timmar efteråt (återhämtning) är minst
+  *krav/längd* lägre (10 % → 1 h 10 %, 2 h 5 %, 3 h 3,3 %), *eller* någon av
+  förvärmningstimmarna före är minst *förvärmmarginalen* (15 %) billigare – då förvärmer
+  planen där. Idé från nordpool-spot-cutoff-optimizer (förvärmning → avstängning →
+  återhämtning). Platta prisdygn ger därför inga dyra block alls – det är avsiktligt.
 - `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra,
   **eller** när prognosen för kommande 6 h är minst *förvärm inför temperaturfall* grader kallare
   än nu och priset inte ligger över snittet.

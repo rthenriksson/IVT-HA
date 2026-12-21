@@ -242,11 +242,24 @@ def test_aterhamtning_vv():
     b = list(a)
     b[19 + 10] = 2.95
     b[20 + 10] = 2.95
+    b[15 + 10] = 2.95      # även dyrt före -> ingen förvärmning möjlig
+    b[16 + 10] = 2.95
     inp["input_number.vp_antal_dyra"] = "2"      # bara 17-18 får bli dyra
     pb = plan_for(b)
     inp["input_number.vp_antal_dyra"] = "6"
     if any(pb[h]["lage"] == "dyr" for h in (17, 18)):
-        FEL.append("Återhämtning B: 17-18 borde slopas när priset efteråt är lika högt")
+        FEL.append("Återhämtning B: 17-18 borde slopas när priset både före och efter är lika högt")
+    # Fall E: lika dyrt efteråt men billigt före -> blocket behålls och förvärm före
+    e = list(bas)
+    for h, p in {6: 1.9, 7: 2.3, 8: 2.58, 9: 2.55, 10: 2.47, 11: 2.46, 12: 2.43}.items():
+        e[h + 10] = p
+    inp["input_number.vp_antal_dyra"] = "2"
+    pe = plan_for(e)
+    inp["input_number.vp_antal_dyra"] = "6"
+    if not (pe[8]["lage"] == "dyr" and pe[9]["lage"] == "dyr"):
+        FEL.append(f"Förvärm före E: 08-09 borde vara dyra, fick {pe[8]['lage']}/{pe[9]['lage']}")
+    if pe[6]["lage"] != "forvarm":
+        FEL.append(f"Förvärm före E: 06 borde vara förvärm, fick {pe[6]['lage']}")
     # Fall C: platt natt (bara 10 % under snitt) -> inga VV-timmar
     c = [2.3] * 58
     for h in range(24, 30):
@@ -259,7 +272,7 @@ def test_aterhamtning_vv():
         d[h + 10] = 1.5
     if not any(p["vv"] for p in plan_for(d).values()):
         FEL.append("VV D: VV-timmar väntat när natten är 35 % billigare")
-    print("[återhämtning/VV] 4 fall testade")
+    print("[återhämtning/VV] 5 fall testade")
 
 
 # ------------------------------------------------------------------ 6. väder
