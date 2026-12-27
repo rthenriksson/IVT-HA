@@ -63,10 +63,11 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP bas rumstemp | 20 °C | Normalt börvärde |
 | VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
 | VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
-| VP förvärmning höjning | 0,5 K | Börvärde + 0,5 före dyrt block. 1 K flyttar framledningen ~8 °C, vilket kostar mycket COP |
+| VP förvärmning höjning | 0 | Av. Gav ingen komfortvinst vid +2 °C men framledning 44 °C (22 dec). Prova 0,5 K när det är kallt |
 | VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är marginalen nedan |
-| VP max dyra timmar i rad | 3 | Därefter minst en normal timme |
+| VP max dyra timmar i rad | 2 | Därefter minst en normal timme |
 | VP minst dyra timmar i rad | 2 | Ensam dyr timme förlängs med lika dyr granne eller blir normal |
+| VP minsta prisskillnad | 20 öre | Dyrt block, förvärmning och VV-timmar kräver minst så stor skillnad i kr. 0 = av |
 | VP krav prisfall efter dyrt block | 10 % | Delas med blockets längd (2 h → 5 %). Annars slopas blocket |
 | VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
@@ -112,6 +113,8 @@ timmarna och räknas om när priserna kommer.
   förvärmningstimmarna före är minst *förvärmmarginalen* (15 %) billigare – då förvärmer
   planen där. Idé från nordpool-spot-cutoff-optimizer (förvärmning → avstängning →
   återhämtning). Platta prisdygn ger därför inga dyra block alls – det är avsiktligt.
+  Skillnaden måste dessutom vara minst *VP minsta prisskillnad* i öre: 50 % av nästan ingenting
+  är fortfarande ingenting. Med förvärmning 0 räknas bara timmarna efter blocket.
 - `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra,
   **eller** när prognosen för kommande 6 h är minst *förvärm inför temperaturfall* grader kallare
   än nu och priset inte ligger över snittet.

@@ -173,9 +173,7 @@ views:
                 {%- set rad = '| %s | %02d:00 | %.2f | %s | %s | %s |' % (ikon.get(p.lage,'⚪'), p.h, p.p, ute, text.get(p.lage, p.lage), '💧' if p.vv else '') -%}
                 {%- set ns.r = ns.r + [rad.replace('| %02d:00 |' % p.h, '| **%02d:00** |' % p.h) if p.ts == nu else rad] -%}
               {%- endfor -%}
-              {{ ns.r | join('\n') }}
-
-              {% if plan | count < 40 %}<small>Morgondagens priser kommer ca 13:20.</small>{% endif %}
+              {{ ns.r | join('\n') ~ ('\n\n<small>Morgondagens priser kommer ca 13:20.</small>' if plan | count < 40 else '') }}
 
       # ---------------- Senaste dygnet ----------------
       - type: grid
@@ -270,7 +268,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_number.vp_forvarm_hojning
-            name: Förvärmning · 0,5
+            name: Förvärmning · 0
             icon: mdi:arrow-up-bold
             color: orange
             features: [{type: numeric-input, style: buttons}]
@@ -309,6 +307,13 @@ views:
             color: red
             features: [{type: numeric-input, style: buttons}]
             grid_options: {columns: 6}
+          - type: tile
+            entity: input_number.vp_min_prisskillnad
+            name: Minsta prisskillnad · 20 öre
+            icon: mdi:cash-minus
+            color: red
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 12}
           - type: tile
             entity: input_number.vp_aterhamtning_krav
             name: Prisfall efter block · 10 %

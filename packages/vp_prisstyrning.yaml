@@ -1,5 +1,5 @@
 # =====================================================================
-#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.7
+#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.9
 #  Fil: /config/packages/vp_prisstyrning.yaml
 #  Kräver i configuration.yaml:
 #    homeassistant:
@@ -20,6 +20,9 @@
 #    Ett dyrt block behålls bara om värmen kan köpas billigare någon annan
 #    gång: priset lika många timmar efteråt är minst Q/längd lägre, ELLER
 #    någon av förvärmningstimmarna före är minst förvärmmarginalen billigare.
+#    Skillnaden måste också vara minst "minsta prisskillnad" i öre, så att
+#    styrningen låter bli dagar när all el är billig. Är förvärmning höjning 0
+#    räknas bara timmarna efter, eftersom inget då köps före blocket.
 #    Timmarna före ett dyrt block = "forvarm" om de är minst
 #    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
 #    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
@@ -162,6 +165,13 @@ input_number:
     step: 1
     unit_of_measurement: "K"
     mode: box
+  vp_min_prisskillnad:        # förslag 20
+    name: VP minsta prisskillnad
+    min: 0
+    max: 100
+    step: 5
+    unit_of_measurement: "öre"
+    mode: box
   vp_aterhamtning_krav:       # förslag 10
     name: VP krav prisfall efter dyrt block
     min: 0
@@ -224,6 +234,8 @@ template:
           - input_number.vp_kall_grans
           - input_number.vp_ingen_sankning_under
           - input_number.vp_kyla_forvarm
+          - input_number.vp_min_prisskillnad
+          - input_number.vp_forvarm_hojning
     action:
       - action: tibber.get_prices
         data:
@@ -292,6 +304,12 @@ template:
             {%- set kall = states('input_number.vp_kall_grans') | float(-5) %}
             {%- set mkall = states('input_number.vp_ingen_sankning_under') | float(-15) %}
             {%- set X = states('input_number.vp_kyla_forvarm') | float(5) %}
+            {#- D = minsta prisskillnad i kr. Utan höjning finns ingen förvärmning att räkna med #}
+            {%- set D = (states('input_number.vp_min_prisskillnad') | float(0)) / 100 %}
+            {%- if states('input_number.vp_forvarm_hojning') | float(0.5) == 0 %}
+              {%- set F = 0 %}
+              {%- set X = 0 %}
+            {%- endif %}
             {%- set prog = prognos if prognos is defined else [] %}
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set tp = namespace(l=[]) %}
@@ -320,7 +338,8 @@ template:
               {%- set dyr = n_dyrare < N and t.p > snitt * marg
                     and (t.ute is none or t.ute >= mkall) %}
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
-                                      'ute': t.ute, 'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm}] %}
+                                      'ute': t.ute, 'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm
+                                            and snitt - t.p >= D}] %}
             {%- endfor %}
             {#- Max i rad: en följd av kandidattimmar längre än K (2 när det är kallt
                 ute) kortas till de K sammanhängande timmar som är DYRAST. Resten,
@@ -403,9 +422,10 @@ template:
                   minst Q/längd lägre (1 h: Q, 2 h: Q/2, 3 h: Q/3), eller
                 - FÖRE (förvärmning): någon av de F timmarna före kostar högst
                   (1 - förvärmmarginal) x blockets snitt – då förvärmer planen där.
+                Båda kräver dessutom att skillnaden är minst D kr.
                 Blocket behålls om något av villkoren uppfylls. Saknas priser efter
                 blocket behålls det preliminärt. #}
-            {%- if Q > 0 %}
+            {%- if Q > 0 or D > 0 %}
               {%- set d = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
               {%- set beh = namespace(d=d) %}
               {%- for s in d if (s - 1) not in d %}
@@ -422,8 +442,8 @@ template:
                 {%- if ater %}
                   {%- set pb = (blk | sum) / (blk | count) %}
                   {%- set pr = (ater | sum) / (ater | count) %}
-                  {%- set efter_ok = (pb - pr) >= pb * Q / lg.n %}
-                  {%- set fore_ok = F > 0 and fore | count > 0 and (fore | min) <= pb * fm %}
+                  {%- set efter_ok = (pb - pr) >= [pb * Q / lg.n, D] | max %}
+                  {%- set fore_ok = F > 0 and fore | count > 0 and (fore | min) <= [pb * fm, pb - D] | min %}
                   {%- if not efter_ok and not fore_ok %}
                     {%- set beh.d = beh.d | reject('in', range(s, s + lg.n) | list) | list %}
                   {%- endif %}
@@ -439,8 +459,8 @@ template:
             {%- for t in ns.l %}
               {%- set kommande = ns.l | selectattr('ts', 'gt', t.ts) | selectattr('ts', 'le', t.ts + F)
                                       | selectattr('dyr') | list %}
-              {%- set lonar_sig = kommande | count > 0 and
-                    t.p <= ((kommande | map(attribute='p') | sum) / (kommande | count)) * fm %}
+              {%- set kp = (kommande | map(attribute='p') | sum) / (kommande | count) if kommande else 0 %}
+              {%- set lonar_sig = kommande | count > 0 and t.p <= [kp * fm, kp - D] | min %}
               {#- Kyla på väg: snitt kommande 6 h minst X grader kallare än nu och
                   priset inte över snittet -> förvärm (pumpen ligger annars efter) #}
               {%- set fram = prog | selectattr('ts', 'gt', t.ts) | selectattr('ts', 'le', t.ts + 6)

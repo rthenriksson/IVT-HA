@@ -23,7 +23,7 @@ VARDEN = {"vp_bas_rumstemp": 20, "vp_min_rumstemp": 19.5, "vp_forvarm_hojning": 
           "vp_antal_dyra": 6, "vp_max_dyra_i_rad": 3, "vp_min_dyra_i_rad": 2, "vp_forvarm_timmar": 2,
           "vp_dyr_marginal": 10, "vp_forvarm_marginal": 15, "vp_kall_grans": -5, "vp_ingen_sankning_under": -15,
           "vp_kyla_forvarm": 5, "vp_aterhamtning_krav": 10, "vp_vv_marginal": 20, "vp_vv_billiga": 3,
-          "vp_vv_min_tank": 40, "vp_eltillskott_min_ute": -5}
+          "vp_vv_min_tank": 40, "vp_min_prisskillnad": 20, "vp_eltillskott_min_ute": -5}
 
 
 class Anlaggning:
