@@ -27,8 +27,8 @@ Saker som stötts på under uppbyggnaden – värda att kolla först.
 | Nya utility_meter-sensorer saknas | utility_meter/statistics/integration laddas inte om | Full omstart av HA |
 | Entitets-id avviker från filen | HA behåller id från första registreringen (unique_id) | Låt det vara eller byt id i entitetsinställningarna |
 | COP `okänd` | Kräver ≥ 3 kWh in sedan dygnsstart | Vänta; kolla `sensor.vp_raknare_dygnsstart` |
-| Besparing negativ | Mer förbrukning än snittet under dyra timmar | Inte ett fel – se README "Uppföljning" |
-| Besparing 0 första timmen | Första körningen sparar bara startpunkt | Normalt |
+| *Pris mot snitt* är negativt | Pumpen har gått mer på el som är dyrare än snittet | Inte ett fel – se README "Uppföljning" |
+| *Pris mot snitt* är 0 första timmen | Första körningen sparar bara startpunkt | Normalt |
 | Starter 1 h/24 h och gångtid står på 0 | `binary_sensor.boiler_hpcompon` slår aldrig om på denna IVT | Fixat i v2.5: egen `binary_sensor.vp_kompressor_gar` (varvtal > 0) |
 
 ## Home Assistant i Docker

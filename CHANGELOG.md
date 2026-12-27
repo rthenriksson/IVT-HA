@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.9 – 2026-12-27
+- Ny **VP minsta prisskillnad** (20 öre): dyra block, förvärmning och varmvattentimmar kräver nu
+  en minsta skillnad i kronor, inte bara i procent. Dagar med el för 0,17–0,26 kr sänktes
+  värmen annars för några ören.
+- Med *VP förvärmning höjning* = 0 visas ingen förvärmning, och ett dyrt block godkänns bara om
+  timmarna efter är billigare.
+- Rekommendationer: förvärmning 0 och max 2 dyra timmar i rad, efter mätningarna 22 dec.
+- Panel: texten om morgondagens priser låg inne i plantabellen.
+
+## v2.8 – 2026-12-27
+- *VP besparing* heter nu **VP pris mot snitt**. Värdet visar om pumpen gått på billigare eller
+  dyrare el än dygnets snitt, inte vad styrningen sparar. Entitets-id är oförändrade, så
+  historik och egna kort påverkas inte.
+- Panel: ny rubrik och förklaring. Kostnadsdiagrammets serier heter *Verklig kostnad* och
+  *Till snittpris* i stället för *Med/Utan styrning*, som var lika missvisande.
+
 ## v2.7 – 2026-12-21
 - **Köldskydd och kylförvärmning:** prognosen börjar ofta på nästa timme, så innevarande timme
   saknade utetemp. Då kunde värmen sänkas trots −18 °C, och förvärmning inför kyla uteblev.

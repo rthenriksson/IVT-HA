@@ -19,6 +19,7 @@ Tester för VP prisstyrning – körs utan Home Assistant.
    ingen sänkning, kommande temperaturfall ger förvärmning. Gäller även när
    prognosen börjar först nästa timme.
 7. Sommartid: rätt klocktimme och rätt dyra timmar runt omställningarna.
+8. Minsta prisskillnad i öre, och att förvärmning 0 inte räknas som förvärmning.
 
 Automationen testas i en riktig Home Assistant i tests/test_ha.py.
 """
@@ -374,6 +375,47 @@ def test_sommartid():
     print("[sommartid] 6 dygn testade")
 
 
+# ------------------------------------------------- 8. minsta prisskillnad
+def test_min_prisskillnad():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 27, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    inp = {"input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "2"}
+    env.globals["states"] = lambda e: inp.get(e, "unknown")
+
+    def lagen(pris, D, hojning):
+        inp.update({"input_number.vp_min_prisskillnad": str(D), "input_number.vp_forvarm_hojning": str(hojning)})
+        pl = eval(env.from_string(mall(cfg, "plan")).render(
+            priser=[{"ts": h0 + h, "p": p} for h, p in pris.items()], prognos=[]))
+        return {x["ts"] - h0: x for x in pl}
+
+    def dyra(pl):
+        return [h for h, x in pl.items() if x["lage"] == "dyr"]
+
+    # 27 dec: billig dag (kl 10-23 ur panelen, resten antaget 0,17)
+    billig = {h: 0.17 for h in range(-10, 24)}
+    billig.update({12: .19, 13: .20, 14: .20, 15: .21, 16: .24, 17: .26, 18: .26, 19: .24,
+                   20: .20, 21: .20, 22: .20, 23: .18})
+    if not dyra(lagen(billig, 0, 0)):
+        FEL.append("Prisskillnad: utan krav borde den billiga dagen få dyra block (annars testas inget)")
+    if dyra(lagen(billig, 20, 0)) or any(x["vv"] for x in lagen(billig, 20, 0).values()):
+        FEL.append("Prisskillnad: den billiga dagen ska lämnas i fred")
+    # Samma form men tio gånger dyrare ska fortfarande styras
+    if not dyra(lagen({h: p * 10 for h, p in billig.items()}, 20, 0)):
+        FEL.append("Prisskillnad: dyr dag med stor skillnad ska styras")
+    # Billigt före, lika dyrt efter: bara värt det om vi faktiskt förvärmer
+    fore = {h: 2.0 for h in range(-10, 24)}
+    fore.update({7: 2.0, 8: 2.6, 9: 2.6, 10: 2.55, 11: 2.55})
+    inp["input_number.vp_antal_dyra"] = "2"
+    if dyra(lagen(fore, 20, 0.5)) != [8, 9] or lagen(fore, 20, 0.5)[7]["lage"] != "forvarm":
+        FEL.append("Prisskillnad: förvärmning på ska ge förvärm 07 och dyrt 08-09")
+    if any(x["lage"] != "normal" for x in lagen(fore, 20, 0).values()):
+        FEL.append("Prisskillnad: förvärmning 0 ska inte godkänna block via timmarna före")
+    print("[prisskillnad] 5 fall testade")
+
+
 # ------------------------------------------------------------ 4. blocklängd
 def test_blocklangd():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
@@ -420,6 +462,7 @@ if __name__ == "__main__":
     test_aterhamtning_vv()
     test_vader()
     test_sommartid()
+    test_min_prisskillnad()
     if FEL:
         print("\nFEL:")
         for f in FEL:
