@@ -1,14 +1,27 @@
 # =====================================================================
-#  VP mätning – energi per läge, faktisk kostnad och besparing
+#  VP mätning – energi per läge, faktisk kostnad och pris mot snitt
 #  Kräver vp_prisstyrning.yaml v2 (sensor.vp_lage med attributen pris/snitt)
 #  Lägg filen i /config/packages/ bredvid vp_prisstyrning.yaml.
 #  Kräver full omstart av HA (utility_meter/statistics/integration laddas
 #  inte om med "Ladda om YAML").
 #
-#  Besparing = (kWh × prisdygnets snittpris) − (kWh × timpris), dvs. vad
-#  tidsförflyttningen tjänar. Ändrad total förbrukning fångas inte här –
-#  jämför COP och kWh vid samma utetemp för det.
+#  Pris mot snitt = (kWh × prisdygnets snittpris) − (kWh × timpris).
+#  Plus = pumpen gick på billigare el än snittet, minus = på dyrare.
+#  Det är INTE vad styrningen sparar: värdet blir plus även när styrningen
+#  inte gör något. Styrningens effekt kräver ett A/B-test.
 # =====================================================================
+
+# Visningsnamn. Entitets-id behåller "besparing" så att historik, statistik
+# och egna kort fortsätter fungera (mätarna saknar unique_id, så ett namnbyte
+# nedanför skulle ge nya id).
+homeassistant:
+  customize:
+    sensor.vp_besparing:
+      friendly_name: VP pris mot snitt
+    sensor.vp_besparing_idag:
+      friendly_name: VP pris mot snitt idag
+    sensor.vp_besparing_manad:
+      friendly_name: VP pris mot snitt månad
 
 # 1) Kompressorns energi (kWh) från momentan effekt (W) i EMS-ESP
 sensor:
@@ -128,8 +141,7 @@ template:
             {{ a if a not in ['av', 'unknown', 'unavailable'] else (this.attributes.aktivitet | default('okänd')) }}
 
   # 3) Kostnad: varje timme (hh:03) läggs förra timmens kWh × pris till.
-  #    Faktisk = timpriset. Referens = prisdygnets snittpris, dvs. vad samma
-  #    energi hade kostat utan att flyttas i tid.
+  #    Faktisk = timpriset. Referens = samma energi till prisdygnets snittpris.
   - trigger:
       - trigger: time_pattern
         minutes: 3

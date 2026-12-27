@@ -183,3 +183,23 @@ async def test_rumsskydd_med_hysteres(vp):
     await vp.satt(RUM, "19.8")
     await vp.klocka(17, 45, 0)
     assert float(vp.ar(TEMP)) == 19
+
+
+async def test_pris_mot_snitt_nya_namn_samma_id(hass, tmp_path, monkeypatch):
+    """Läser paketen som HA gör: nya visningsnamn, oförändrade entitets-id."""
+    from homeassistant import config as conf_util, core_config
+    (tmp_path / "packages").mkdir()
+    for f in (ROT / "packages").glob("*.yaml"):
+        (tmp_path / "packages" / f.name).write_text(f.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "configuration.yaml").write_text("homeassistant:\n  packages: !include_dir_named packages\n")
+    monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
+    cfg = await conf_util.async_hass_config_yaml(hass)
+    await core_config.async_process_ha_core_config(hass, cfg["homeassistant"])
+    for d in ("template", "utility_meter"):
+        assert await async_setup_component(hass, d, {d: cfg[d]})
+    await hass.async_block_till_done()
+    for e, namn in {"sensor.vp_besparing": "VP pris mot snitt",
+                    "sensor.vp_besparing_idag": "VP pris mot snitt idag",
+                    "sensor.vp_besparing_manad": "VP pris mot snitt månad"}.items():
+        assert hass.states.get(e) is not None, e
+        assert hass.states.get(e).name == namn

@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.8 – 2026-12-27
+- *VP besparing* heter nu **VP pris mot snitt**. Värdet visar om pumpen gått på billigare eller
+  dyrare el än dygnets snitt, inte vad styrningen sparar. Entitets-id är oförändrade, så
+  historik och egna kort påverkas inte.
+- Panel: ny rubrik och förklaring. Kostnadsdiagrammets serier heter *Verklig kostnad* och
+  *Till snittpris* i stället för *Med/Utan styrning*, som var lika missvisande.
+
 ## v2.7 – 2026-12-21
 - **Köldskydd och kylförvärmning:** prognosen börjar ofta på nästa timme, så innevarande timme
   saknade utetemp. Då kunde värmen sänkas trots −18 °C, och förvärmning inför kyla uteblev.

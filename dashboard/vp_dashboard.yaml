@@ -44,10 +44,10 @@ views:
         color: blue
       - type: entity
         entity: sensor.vp_besparing_idag
-        name: Sparat idag
+        name: Mot snitt idag
         show_name: true
-        icon: mdi:piggy-bank-outline
-        color: green
+        icon: mdi:scale-balance
+        color: teal
     sections:
       # ---------------- Status ----------------
       - type: grid
@@ -445,25 +445,30 @@ views:
       - type: grid
         cards:
           - type: heading
-            heading: Besparing
-            icon: mdi:piggy-bank-outline
+            heading: Pris mot snitt
+            icon: mdi:scale-balance
+          - type: markdown
+            text_only: true
+            content: >-
+              **Plus:** pumpen har gått på billigare el än dygnets snitt.
+              **Minus:** på dyrare. Det visar inte vad styrningen sparar.
           - type: tile
             entity: sensor.vp_besparing_idag
             name: Idag
             icon: mdi:calendar-today
-            color: green
+            color: teal
             grid_options: {columns: 6}
           - type: tile
             entity: sensor.vp_besparing_manad
             name: Denna månad
             icon: mdi:calendar-month
-            color: green
+            color: teal
             grid_options: {columns: 6}
           - type: statistics-graph
-            title: Besparing per dygn
+            title: Pris mot snitt per dygn
             entities:
               - entity: sensor.vp_besparing
-                name: Besparing
+                name: Mot snitt
             stat_types: [change]
             period: day
             days_to_show: 30
@@ -473,9 +478,9 @@ views:
             title: Elkostnad per dygn
             entities:
               - entity: sensor.vp_kostnad_faktisk
-                name: Med styrning
+                name: Verklig kostnad
               - entity: sensor.vp_kostnad_referens
-                name: Utan styrning
+                name: Till snittpris
             stat_types: [change]
             period: day
             days_to_show: 30
