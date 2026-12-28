@@ -102,8 +102,10 @@ timmarna och räknas om när priserna kommer.
 
 **Lägen per timme**
 - `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet. En längre följd
-  kortas till de K sammanhängande timmar som är **dyrast** (2 när prognosen är under
-  *kallt ute*); resten prövas som egna block. Under *ingen sänkning* blir inga timmar dyra.
+  kortas till de K sammanhängande timmar som **sparar mest** (2 när prognosen är under
+  *kallt ute*), alltså där elen blir billigast direkt efteråt. Är priset högt och platt
+  15–18 väljs därför 17–18, inte 15–16. Blocket får sluta en timme efter följden om den
+  timmen kostar högst 5 % mindre. Resten prövas som egna block. Under *ingen sänkning* blir inga timmar dyra.
   En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
   inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
   radiatorer men kostar två skrivningar).

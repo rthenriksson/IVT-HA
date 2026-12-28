@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.10 – 2026-12-28
+- **Bästa block i stället för dyraste:** när en dyr period är längre än *max i rad* väljs timmarna
+  som sparar mest, dvs. där elen blir billigast efteråt. Tidigare valdes de dyraste, och blocket
+  slopades om timmarna direkt efter var lika dyra (29 dec: 15–18 kostade 0,94–0,97 kr).
+- 1 000 simulerade dygn med max 2 i rad: bättre 669, lika 331, sämre 0.
+- Simuleringen testar nu även de rekommenderade inställningarna.
+
 ## v2.9 – 2026-12-27
 - Ny **VP minsta prisskillnad** (20 öre): dyra block, förvärmning och varmvattentimmar kräver nu
   en minsta skillnad i kronor, inte bara i procent. Dagar med el för 0,17–0,26 kr sänktes

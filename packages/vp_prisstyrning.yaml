@@ -1,5 +1,5 @@
 # =====================================================================
-#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.9
+#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.10
 #  Fil: /config/packages/vp_prisstyrning.yaml
 #  Kräver i configuration.yaml:
 #    homeassistant:
@@ -15,7 +15,8 @@
 #    prisdygn börjar är hela dygnet känt. Ett ännu ofullständigt prisdygn
 #    (framtid) jämförs preliminärt med de 24 senast kända timmarna.
 #  - Per prisdygn: de N dyraste timmarna (minst X % över snittet) = "dyr",
-#    högst K i rad. Ensamma dyra timmar förlängs med en lika dyr granne
+#    högst K i rad. Är perioden längre väljs de K timmar som sparar mest,
+#    dvs. där elen blir billigast efteråt. Ensamma dyra timmar förlängs med en lika dyr granne
 #    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h.
 #    Ett dyrt block behålls bara om värmen kan köpas billigare någon annan
 #    gång: priset lika många timmar efteråt är minst Q/längd lägre, ELLER
@@ -342,8 +343,11 @@ template:
                                             and snitt - t.p >= D}] %}
             {%- endfor %}
             {#- Max i rad: en följd av kandidattimmar längre än K (2 när det är kallt
-                ute) kortas till de K sammanhängande timmar som är DYRAST. Resten,
-                minst en timme ifrån, prövas på nytt som egna block. #}
+                ute) kortas till de K sammanhängande timmar som SPARAR MEST: blockets
+                snitt minus snittet lika många timmar efter (eller billigaste
+                förvärmningstimmen före, om den är lägre). Lika -> de dyraste.
+                Saknas priser efter räknas besparingen som 0. Resten, minst en
+                timme ifrån, prövas på nytt som egna block. #}
             {%- set kand = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
             {%- set q = namespace(seg=[], valda=[]) %}
             {%- for s0 in kand if (s0 - 1) not in kand %}
@@ -361,14 +365,26 @@ template:
                 {%- set utes = ns.l | selectattr('ts', 'ge', s0) | selectattr('ts', 'lt', s0 + n)
                                     | map(attribute='ute') | reject('none') | list %}
                 {%- set Kt = K if (not utes or utes | min >= kall) else [K, 2] | min %}
-                {%- if n <= Kt %}
+                {#- Blocket får sluta en timme efter följden om den timmen kostar högst
+                    5 % mindre och inte når ett annat block #}
+                {%- set g = ns.l | selectattr('ts', 'eq', s0 + n) | list %}
+                {%- set sist = (ns.l | selectattr('ts', 'eq', s0 + n - 1) | first).p %}
+                {%- set ut1 = 1 if g and g[0].p >= sist * 0.95 and (g[0].ute is none or g[0].ute >= mkall)
+                      and not ([s0 + n, s0 + n + 1] | select('in', kand + q.valda) | list) else 0 %}
+                {%- if n < Kt or n + ut1 <= Kt %}
                   {%- set q.valda = q.valda + range(s0, s0 + n) | list %}
                 {%- else %}
-                  {%- set best = namespace(o=0, sum=-1) %}
-                  {%- for o in range(0, n - Kt + 1) %}
+                  {%- set best = namespace(o=0, v=-999) %}
+                  {%- for o in range(0, n + ut1 - Kt + 1) %}
                     {%- set sm = ns.l | selectattr('ts', 'ge', s0 + o) | selectattr('ts', 'lt', s0 + o + Kt)
                                       | map(attribute='p') | sum %}
-                    {%- if sm > best.sum %}{%- set best.o = o %}{%- set best.sum = sm %}{%- endif %}
+                    {%- set eft = ns.l | selectattr('ts', 'ge', s0 + o + Kt) | selectattr('ts', 'lt', s0 + o + 2 * Kt)
+                                       | map(attribute='p') | list %}
+                    {%- set fre = ns.l | selectattr('ts', 'ge', s0 + o - F) | selectattr('ts', 'lt', s0 + o)
+                                       | map(attribute='p') | list %}
+                    {%- set igen = ([(eft | sum) / (eft | count)] if eft else []) + ([fre | min] if fre else []) %}
+                    {%- set v = (sm / Kt - (igen | min) if igen else 0) + sm / 100000 %}
+                    {%- if v > best.v %}{%- set best.o = o %}{%- set best.v = v %}{%- endif %}
                   {%- endfor %}
                   {%- set q.valda = q.valda + range(s0 + best.o, s0 + best.o + Kt) | list %}
                   {%- if best.o - 1 > 0 %}{%- set nya.seg = nya.seg + [[s0, best.o - 1]] %}{%- endif %}

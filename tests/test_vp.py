@@ -5,7 +5,7 @@ Tester för VP prisstyrning – körs utan Home Assistant.
     python tests/test_vp.py
 
 1. Alla YAML-filer är giltiga och alla Jinja-mallar kompilerar.
-2. Simulering: planlogiken körs timme för timme i 3 dygn för 5 prisprofiler
+2. Simulering: planlogiken körs timme för timme i 3 dygn för 10 prisprofiler
    med Tibbers publiceringsregel (morgondagens priser ~13:15), 15-minuters-
    priser och ett Tibber-avbrott. Varje timmes läge jämförs med ett facit där
    alla priser är kända. Avvikelser tillåts bara första dygnet (inga sparade
@@ -20,6 +20,8 @@ Tester för VP prisstyrning – körs utan Home Assistant.
    prognosen börjar först nästa timme.
 7. Sommartid: rätt klocktimme och rätt dyra timmar runt omställningarna.
 8. Minsta prisskillnad i öre, och att förvärmning 0 inte räknas som förvärmning.
+9. Bästa block: ur en lång dyr period väljs timmarna som sparar mest, dvs. där
+   elen blir billigast efteråt, inte bara de dyraste.
 
 Automationen testas i en riktig Home Assistant i tests/test_ha.py.
 """
@@ -114,9 +116,12 @@ def test_simulering():
               "input_number.vp_forvarm_timmar": "2", "input_number.vp_vv_billiga": "3",
               "input_number.vp_dyr_marginal": "10", "input_number.vp_forvarm_marginal": "15"}
 
-    for seed in range(1, 6):
+    rek = {**inputs, "input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "2",
+           "input_number.vp_min_prisskillnad": "20", "input_number.vp_forvarm_hojning": "0"}
+    for seed in range(1, 11):
         env = ny_env()
-        env.globals["states"] = lambda e: inputs.get(e, "unknown")
+        inp = inputs if seed <= 5 else rek      # 6-10: rekommenderade inställningar
+        env.globals["states"] = lambda e, inp=inp: inp.get(e, "unknown")
         rnd = random.Random(seed)
         start = datetime.datetime(2026, 12, 18, tzinfo=TZ)
 
@@ -407,13 +412,69 @@ def test_min_prisskillnad():
         FEL.append("Prisskillnad: dyr dag med stor skillnad ska styras")
     # Billigt före, lika dyrt efter: bara värt det om vi faktiskt förvärmer
     fore = {h: 2.0 for h in range(-10, 24)}
-    fore.update({7: 2.0, 8: 2.6, 9: 2.6, 10: 2.55, 11: 2.55})
+    fore.update({7: 2.0, 8: 2.6, 9: 2.6, 10: 2.55, 11: 2.55, 12: 2.55, 13: 2.55})
     inp["input_number.vp_antal_dyra"] = "2"
     if dyra(lagen(fore, 20, 0.5)) != [8, 9] or lagen(fore, 20, 0.5)[7]["lage"] != "forvarm":
         FEL.append("Prisskillnad: förvärmning på ska ge förvärm 07 och dyrt 08-09")
     if any(x["lage"] != "normal" for x in lagen(fore, 20, 0).values()):
         FEL.append("Prisskillnad: förvärmning 0 ska inte godkänna block via timmarna före")
     print("[prisskillnad] 5 fall testade")
+
+
+# ------------------------------------------------------- 9. bästa block
+def test_basta_block():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    T_PLAN = mall(cfg, "plan")
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 28, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    inp = {"input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "2",
+           "input_number.vp_min_prisskillnad": "20", "input_number.vp_forvarm_hojning": "0"}
+    env.globals["states"] = lambda e: inp.get(e, "unknown")
+
+    def dyra(priser):
+        pl = eval(env.from_string(T_PLAN).render(
+            priser=[{"ts": h0 + i, "p": p} for i, p in enumerate(priser)], prognos=[]))
+        return [x["ts"] - h0 for x in pl if x["lage"] == "dyr"]
+
+    # Riktiga priser 28 dec 00 - 29 dec 18, kvällen därefter påhittad
+    kand = [.19, .18, .19, .19, .19, .20, .23, .32, .48, .50, .46, .46, .47, .45, .52, .58, .58, .57, .54,
+            .50, .47, .45, .40, .33, .30, .30, .27, .26, .26, .29, .40, .56, .71, .71, .71, .71, .69, .69,
+            .76, .95, .97, .94, .95]
+    fall = [([.60, .55, .50, .45, .40], [41, 42]),      # faller efter 18 -> 17-18, inte 15-16
+            ([.90, .88, .85, .82, .80], [])]            # faller aldrig -> inget block
+    for kvall, vantat in fall:
+        if dyra(kand + kvall) != vantat:
+            FEL.append(f"Bästa block, kväll {kvall}: fick {dyra(kand + kvall)}, väntat {vantat}")
+    # Topp i mitten som faller direkt: de dyraste timmarna är också de bästa
+    topp = [1.0] * 48
+    topp[40:44] = [1.5, 3.0, 3.0, 1.5]
+    if dyra(topp) != [41, 42]:
+        FEL.append(f"Bästa block, spetsig topp: fick {dyra(topp)}, väntat [41, 42]")
+    # 21 dec 14 - 22 dec 13 (riktiga priser): 19:00 är inte bland de 6 dyraste, men 18-19
+    # sparar mest eftersom priset faller från 20
+    d21 = [2.50, 2.52, 2.52, 2.50, 2.52, 2.41, 2.23, 2.09, 1.95, 2.04, 1.83, 1.86, 1.86, 1.86, 1.88, 1.89,
+           2.06, 2.37, 2.58, 2.55, 2.47, 2.46, 2.43, 2.44]
+    if dyra([2.0] * 14 + d21)[:2] != [18, 19]:
+        FEL.append(f"Bästa block 21 dec: fick {dyra([2.0] * 14 + d21)}, väntat 18-19 först")
+    # Facit: en dyr platå på 6 h följd av slumpad kväll. Räkna ut bästa 2 h för hand.
+    antal = block = 0
+    for seed in range(200):
+        rnd = random.Random(seed)
+        p = [1.0] * 48
+        for i in range(39, 45):
+            p[i] = round(rnd.uniform(2.0, 2.6), 3)
+        for i in range(45, 48):
+            p[i] = round(rnd.uniform(1.0, 1.4), 3)
+        vinst = {s: (sum(p[s:s + 2]) - sum(p[s + 2:s + 4])) / 2 for s in range(39, 44)}
+        s = max(vinst, key=vinst.get)
+        d = dyra(p)
+        antal += 1
+        block += bool(d)
+        if vinst[s] >= 0.21 and not {s, s + 1} <= set(d):
+            FEL.append(f"Bästa block seed {seed}: fick {d}, väntat {s}-{s + 1} ({vinst[s]:.2f} kr)")
+    print(f"[bästa block] 4 fall och {antal} slumpade dygn ({block} med block) testade")
 
 
 # ------------------------------------------------------------ 4. blocklängd
@@ -463,6 +524,7 @@ if __name__ == "__main__":
     test_vader()
     test_sommartid()
     test_min_prisskillnad()
+    test_basta_block()
     if FEL:
         print("\nFEL:")
         for f in FEL:
