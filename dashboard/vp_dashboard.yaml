@@ -288,7 +288,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_number.vp_max_dyra_i_rad
-            name: Max i rad · 3
+            name: Max i rad · 2
             icon: mdi:format-list-numbered
             color: red
             features: [{type: numeric-input, style: buttons}]
@@ -302,7 +302,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_number.vp_dyr_marginal
-            name: Dyr över snitt · 10 %
+            name: Dyr över snitt · 5 %
             icon: mdi:percent
             color: red
             features: [{type: numeric-input, style: buttons}]

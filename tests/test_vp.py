@@ -5,14 +5,14 @@ Tester för VP prisstyrning – körs utan Home Assistant.
     python tests/test_vp.py
 
 1. Alla YAML-filer är giltiga och alla Jinja-mallar kompilerar.
-2. Simulering: planlogiken körs timme för timme i 3 dygn för 5 prisprofiler
+2. Simulering: planlogiken körs timme för timme i 3 dygn för 10 prisprofiler
    med Tibbers publiceringsregel (morgondagens priser ~13:15), 15-minuters-
    priser och ett Tibber-avbrott. Varje timmes läge jämförs med ett facit där
    alla priser är kända. Avvikelser tillåts bara första dygnet (inga sparade
    priser från dagen före).
 3. Styrbeslut: börvärde, varmvattenläge och elpatron för typ- och kantfall.
-4. Blocklängd: inga ensamma dyra timmar när "minst i rad" = 2, och aldrig
-   fler än "max i rad".
+4. Blocklängd: inga ensamma dyra timmar när "minst i rad" = 2, aldrig fler än
+   "max i rad" och minst 2 normala timmar mellan blocken.
 5. Återhämtning och varmvattenlönsamhet: dyrt block slopas om priset efteråt
    inte faller tillräckligt; VV-timmar bara när de är tydligt under snittet.
 6. Väder: prognosen tolkas, kallt ute ger högst 2 dyra i rad, mycket kallt
@@ -20,6 +20,10 @@ Tester för VP prisstyrning – körs utan Home Assistant.
    prognosen börjar först nästa timme.
 7. Sommartid: rätt klocktimme och rätt dyra timmar runt omställningarna.
 8. Minsta prisskillnad i öre, och att förvärmning 0 inte räknas som förvärmning.
+9. Bästa block: ur en lång dyr period väljs timmarna som sparar mest, dvs. där
+   elen blir billigast efteråt, inte bara de dyraste.
+10. Facit: blockvalet räknas om i ren Python och jämförs med mallen för 300
+    slumpade dygn och inställningar. Planen får inte ändras vid midnatt.
 
 Automationen testas i en riktig Home Assistant i tests/test_ha.py.
 """
@@ -114,9 +118,13 @@ def test_simulering():
               "input_number.vp_forvarm_timmar": "2", "input_number.vp_vv_billiga": "3",
               "input_number.vp_dyr_marginal": "10", "input_number.vp_forvarm_marginal": "15"}
 
-    for seed in range(1, 6):
+    rek = {**inputs, "input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "2",
+           "input_number.vp_dyr_marginal": "5",
+           "input_number.vp_min_prisskillnad": "20", "input_number.vp_forvarm_hojning": "0"}
+    for seed in range(1, 11):
         env = ny_env()
-        env.globals["states"] = lambda e: inputs.get(e, "unknown")
+        inp = inputs if seed <= 5 else rek      # 6-10: rekommenderade inställningar
+        env.globals["states"] = lambda e, inp=inp: inp.get(e, "unknown")
         rnd = random.Random(seed)
         start = datetime.datetime(2026, 12, 18, tzinfo=TZ)
 
@@ -252,22 +260,17 @@ def test_aterhamtning_vv():
         FEL.append(f"Återhämtning A: 17-18 borde vara dyra, fick {pa[17]['lage']}/{pa[18]['lage']}")
     # Fall B: samma topp men lika dyrt efteråt -> blocket slopas
     b = list(a)
-    b[19 + 10] = 2.95
-    b[20 + 10] = 2.95
-    b[15 + 10] = 2.95      # även dyrt före -> ingen förvärmning möjlig
-    b[16 + 10] = 2.95
-    inp["input_number.vp_antal_dyra"] = "2"      # bara 17-18 får bli dyra
+    for h in list(range(11, 17)) + list(range(19, 25)):   # lika dyrt länge både före och efter
+        b[h + 10] = 2.95
     pb = plan_for(b)
-    inp["input_number.vp_antal_dyra"] = "6"
     if any(pb[h]["lage"] == "dyr" for h in (17, 18)):
         FEL.append("Återhämtning B: 17-18 borde slopas när priset både före och efter är lika högt")
     # Fall E: lika dyrt efteråt men billigt före -> blocket behålls och förvärm före
     e = list(bas)
-    for h, p in {6: 1.9, 7: 2.3, 8: 2.58, 9: 2.55, 10: 2.47, 11: 2.46, 12: 2.43}.items():
+    for h, p in {6: 1.9, 7: 2.3, 8: 2.58, 9: 2.55, 10: 2.47, 11: 2.46, 12: 2.43, 13: 2.43,
+                 14: 2.43, 15: 2.43, 16: 2.43}.items():
         e[h + 10] = p
-    inp["input_number.vp_antal_dyra"] = "2"
     pe = plan_for(e)
-    inp["input_number.vp_antal_dyra"] = "6"
     if not (pe[8]["lage"] == "dyr" and pe[9]["lage"] == "dyr"):
         FEL.append(f"Förvärm före E: 08-09 borde vara dyra, fick {pe[8]['lage']}/{pe[9]['lage']}")
     if pe[6]["lage"] != "forvarm":
@@ -407,13 +410,151 @@ def test_min_prisskillnad():
         FEL.append("Prisskillnad: dyr dag med stor skillnad ska styras")
     # Billigt före, lika dyrt efter: bara värt det om vi faktiskt förvärmer
     fore = {h: 2.0 for h in range(-10, 24)}
-    fore.update({7: 2.0, 8: 2.6, 9: 2.6, 10: 2.55, 11: 2.55})
+    fore.update({7: 2.0, 8: 2.6, 9: 2.6, 10: 2.55, 11: 2.55, 12: 2.55, 13: 2.55})
     inp["input_number.vp_antal_dyra"] = "2"
     if dyra(lagen(fore, 20, 0.5)) != [8, 9] or lagen(fore, 20, 0.5)[7]["lage"] != "forvarm":
         FEL.append("Prisskillnad: förvärmning på ska ge förvärm 07 och dyrt 08-09")
-    if any(x["lage"] != "normal" for x in lagen(fore, 20, 0).values()):
+    utan = lagen(fore, 20, 0)      # 12-13 får bli dyrt (2,0 kr efteråt), men inte 08-09
+    if utan[8]["lage"] != "normal" or utan[9]["lage"] != "normal" or utan[7]["lage"] != "normal":
         FEL.append("Prisskillnad: förvärmning 0 ska inte godkänna block via timmarna före")
     print("[prisskillnad] 5 fall testade")
+
+
+# ------------------------------------------------------- 9. bästa block
+def test_basta_block():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    T_PLAN = mall(cfg, "plan")
+    env = ny_env()
+    today = datetime.datetime(2026, 12, 28, tzinfo=TZ)
+    env.globals["today_at"] = lambda: today
+    h0 = int(today.timestamp() // 3600)
+    inp = {"input_number.vp_antal_dyra": "6", "input_number.vp_max_dyra_i_rad": "2",
+           "input_number.vp_dyr_marginal": "5",
+           "input_number.vp_min_prisskillnad": "20", "input_number.vp_forvarm_hojning": "0"}
+    env.globals["states"] = lambda e: inp.get(e, "unknown")
+
+    def dyra(priser):
+        pl = eval(env.from_string(T_PLAN).render(
+            priser=[{"ts": h0 + i, "p": p} for i, p in enumerate(priser)], prognos=[]))
+        return [x["ts"] - h0 for x in pl if x["lage"] == "dyr"]
+
+    # Riktiga priser 28 dec 00 - 29 dec 18, kvällen därefter påhittad
+    kand = [.19, .18, .19, .19, .19, .20, .23, .32, .48, .50, .46, .46, .47, .45, .52, .58, .58, .57, .54,
+            .50, .47, .45, .40, .33, .30, .30, .27, .26, .26, .29, .40, .56, .71, .71, .71, .71, .69, .69,
+            .76, .95, .97, .94, .95]
+    fall = [([.60, .55, .50, .45, .40], [41, 42]),      # faller efter 18 -> 17-18, inte 15-16
+            ([.90, .88, .85, .82, .80], [])]            # faller aldrig -> inget block
+    for kvall, vantat in fall:
+        if dyra(kand + kvall) != vantat:
+            FEL.append(f"Bästa block, kväll {kvall}: fick {dyra(kand + kvall)}, väntat {vantat}")
+    # Topp i mitten som faller direkt: de dyraste timmarna är också de bästa
+    topp = [1.0] * 48
+    topp[40:44] = [1.5, 3.0, 3.0, 1.5]
+    if dyra(topp) != [41, 42]:
+        FEL.append(f"Bästa block, spetsig topp: fick {dyra(topp)}, väntat [41, 42]")
+    # 21 dec 14 - 22 dec 13 (riktiga priser): 19:00 är inte bland de 6 dyraste, men 18-19
+    # sparar mest eftersom priset faller från 20
+    d21 = [2.50, 2.52, 2.52, 2.50, 2.52, 2.41, 2.23, 2.09, 1.95, 2.04, 1.83, 1.86, 1.86, 1.86, 1.88, 1.89,
+           2.06, 2.37, 2.58, 2.55, 2.47, 2.46, 2.43, 2.44]
+    if dyra([2.0] * 14 + d21)[:2] != [18, 19]:
+        FEL.append(f"Bästa block 21 dec: fick {dyra([2.0] * 14 + d21)}, väntat 18-19 först")
+    # Facit: en dyr platå på 6 h följd av slumpad kväll. Räkna ut bästa 2 h för hand.
+    antal = block = 0
+    for seed in range(200):
+        rnd = random.Random(seed)
+        p = [1.0] * 48
+        for i in range(39, 45):
+            p[i] = round(rnd.uniform(2.0, 2.6), 3)
+        for i in range(45, 48):
+            p[i] = round(rnd.uniform(1.0, 1.4), 3)
+        vinst = {s: (sum(p[s:s + 2]) - sum(p[s + 2:s + 4])) / 2 for s in range(39, 44)}
+        s = max(vinst, key=vinst.get)
+        d = dyra(p)
+        antal += 1
+        block += bool(d)
+        if vinst[s] >= 0.21 and not {s, s + 1} <= set(d):
+            FEL.append(f"Bästa block seed {seed}: fick {d}, väntat {s}-{s + 1} ({vinst[s]:.2f} kr)")
+    print(f"[bästa block] 4 fall och {antal} slumpade dygn ({block} med block) testade")
+
+
+# ------------------------------------------------------------- 10. facit
+def facit_block(p, g):
+    """Blockvalet i ren Python. p: {timme från midnatt: pris}, g: inställningar."""
+    def dygn(h):
+        return (h - 14) // 24
+
+    def snitt(h):
+        d = [v for t, v in p.items() if dygn(t) == dygn(h)]
+        if len(d) < 24:
+            d = [p[t] for t in sorted(p)[-24:]]
+        return sum(d) / len(d)
+
+    F = 0 if g["forvarm_hojning"] == 0 else min(g["forvarm_timmar"], 2)
+    D, Q = g["min_prisskillnad"] / 100, g["aterhamtning_krav"] / 100
+    kandidater = []
+    for s in sorted(p):
+        for n in range(min(2, g["max_dyra_i_rad"]), g["max_dyra_i_rad"] + 1):
+            hs = list(range(s, s + n))
+            if any(h not in p or p[h] <= snitt(h) for h in hs):
+                continue
+            pb = sum(p[h] for h in hs) / n
+            if pb <= sum(snitt(h) for h in hs) / n * (1 + g["dyr_marginal"] / 100):
+                continue
+            sp = 0
+            if all(s + n + k in p for k in range(n)):
+                x = pb - sum(p[s + n + k] for k in range(n)) / n
+                if x >= max(pb * Q / n, D):
+                    sp = max(sp, x)
+            fore = [p[s - k] for k in range(1, F + 1) if s - k in p]
+            if fore and min(fore) <= min(pb * (1 - g["forvarm_marginal"] / 100), pb - D):
+                sp = max(sp, pb - min(fore))
+            if sp > 0:
+                kandidater.append((round(sp * n, 4), pb, hs))
+    valda = []
+    for _, _, hs in sorted(kandidater, key=lambda c: (-c[0], -c[1])):
+        krock = any((x[0] - hs[-1] - 1 < max(2, len(hs))) if hs[0] < x[0]
+                    else (hs[0] - x[-1] - 1 < max(2, len(x))) for x in valda)
+        for_manga = sum(len(x) for x in valda if dygn(x[0]) == dygn(hs[0])) + len(hs) > g["antal_dyra"]
+        if not krock and not for_manga:
+            valda.append(hs)
+    return sorted(h for x in valda for h in x)
+
+
+def test_facit():
+    cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
+    env = ny_env()
+    T_PLAN = env.from_string(mall(cfg, "plan"))
+    timmar = 0
+    for seed in range(300):
+        rnd = random.Random(seed)
+        g = {"antal_dyra": rnd.choice([2, 4, 6, 8]), "max_dyra_i_rad": rnd.choice([1, 2, 2, 3, 4]),
+             "min_dyra_i_rad": 2, "min_prisskillnad": rnd.choice([0, 10, 20, 40]),
+             "forvarm_hojning": rnd.choice([0, 0, 0.5]), "forvarm_timmar": rnd.choice([1, 2, 3]),
+             "forvarm_marginal": 15, "aterhamtning_krav": rnd.choice([5, 10]),
+             "dyr_marginal": rnd.choice([0, 5, 10])}
+        env.globals["states"] = lambda e, g=g: str(g.get(e.split(".vp_")[-1], "unknown"))
+        niva, sv = rnd.uniform(.3, 2.5), rnd.uniform(.1, .7)
+        p = {h: round(niva * (1 + sv * (math.exp(-((h % 24 - 8) ** 2) / rnd.uniform(3, 9))
+                                        + 1.3 * math.exp(-((h % 24 - 18) ** 2) / rnd.uniform(3, 12))
+                                        - .6 * math.exp(-((h % 24 - 3) ** 2) / 9)) + rnd.gauss(0, .05)), 4)
+             for h in range(-34, 48)}
+
+        def plan(dag, p=p):
+            midnatt = datetime.datetime(2026, 12, 22 + dag, tzinfo=TZ)
+            env.globals["today_at"] = lambda: midnatt
+            h0 = int(datetime.datetime(2026, 12, 22, tzinfo=TZ).timestamp() // 3600)
+            return {x["ts"] - h0: x["lage"] for x in eval(T_PLAN.render(
+                priser=[{"ts": h0 + h, "p": v} for h, v in p.items() if h >= 24 * dag - 34], prognos=[]))}
+
+        idag, imorgon = plan(0), plan(1)
+        dyr = sorted(h for h, l in idag.items() if l == "dyr")
+        if dyr != [h for h in facit_block(p, g) if h >= -10]:
+            FEL.append(f"Facit seed {seed} {g}: mall {dyr}, facit {facit_block(p, g)}")
+        for h in range(24, 38):                 # samma prisdygn, sett före och efter midnatt
+            timmar += 1
+            if idag[h] != imorgon[h]:
+                FEL.append(f"Midnatt seed {seed}: kl {h - 24} var {idag[h]}, blev {imorgon[h]}")
+    print(f"[facit] 300 slumpade dygn lika med facit, {timmar} timmar jämförda över midnatt")
 
 
 # ------------------------------------------------------------ 4. blocklängd
@@ -449,6 +590,8 @@ def test_blocklangd():
                 antal += 1
                 if len(b) < 2 and b[0] not in (h0 - 10, h0 + 47):   # kanter i datat undantas
                     FEL.append(f"Blocklängd seed {seed} N={n}: ensam dyr timme {b[0] - h0}")
+                if b is not block[0] and b[0] - block[block.index(b) - 1][-1] < 3:
+                    FEL.append(f"Blocklängd seed {seed} N={n}: under 2 h vila före {b[0] - h0}")
                 if len(b) > 3:
                     FEL.append(f"Blocklängd seed {seed} N={n}: block {len(b)} h > max 3")
     print(f"[blocklängd] {antal} dyra block kontrollerade")
@@ -463,6 +606,8 @@ if __name__ == "__main__":
     test_vader()
     test_sommartid()
     test_min_prisskillnad()
+    test_basta_block()
+    test_facit()
     if FEL:
         print("\nFEL:")
         for f in FEL:

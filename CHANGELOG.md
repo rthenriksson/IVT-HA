@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.11 – 2026-12-28
+- **Enklare och bättre blockval:** alla tänkbara block provas, och det som sparar mest väljs först.
+  Ersätter stegen "N dyraste → korta → förläng → godkänn". *VP antal dyra timmar* är nu bara ett tak.
+- **Minst 2 normala timmar mellan två block**, så att pumpen får en ordentlig körning och värmen
+  verkligen köps igen till det pris som besparingen räknas på.
+- Marginalen över snittet gäller blockets genomsnitt. **Rekommendation 10 → 5 %.**
+- 800 simulerade dygn mot v2.10: 12 % större prisskillnad per dygn, bättre 404, sämre 7.
+- **Planen räknas även utan väder.** Förut stannade den om väderintegrationen saknades.
+- Panel: förslaget för *Max i rad* är 2 och för *Dyr över snitt* 5 %.
+- Nytt facit i ren Python jämförs med mallen för 300 slumpade dygn, och planen testas över midnatt.
+
+## v2.10 – 2026-12-28
+- **Bästa block i stället för dyraste:** när en dyr period är längre än *max i rad* väljs timmarna
+  som sparar mest, dvs. där elen blir billigast efteråt. Tidigare valdes de dyraste, och blocket
+  slopades om timmarna direkt efter var lika dyra (29 dec: 15–18 kostade 0,94–0,97 kr).
+- 1 000 simulerade dygn med max 2 i rad: bättre 669, lika 331, sämre 0.
+- Simuleringen testar nu även de rekommenderade inställningarna.
+
 ## v2.9 – 2026-12-27
 - Ny **VP minsta prisskillnad** (20 öre): dyra block, förvärmning och varmvattentimmar kräver nu
   en minsta skillnad i kronor, inte bara i procent. Dagar med el för 0,17–0,26 kr sänktes

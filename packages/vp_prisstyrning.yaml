@@ -1,5 +1,5 @@
 # =====================================================================
-#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.9
+#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.11
 #  Fil: /config/packages/vp_prisstyrning.yaml
 #  Kräver i configuration.yaml:
 #    homeassistant:
@@ -14,15 +14,17 @@
 #  - Prisdygn = 14:00–14:00. Morgondagens priser publiceras ~13, så när ett
 #    prisdygn börjar är hela dygnet känt. Ett ännu ofullständigt prisdygn
 #    (framtid) jämförs preliminärt med de 24 senast kända timmarna.
-#  - Per prisdygn: de N dyraste timmarna (minst X % över snittet) = "dyr",
-#    högst K i rad. Ensamma dyra timmar förlängs med en lika dyr granne
-#    (högst 5 % billigare) eller blir normala, så blocken blir minst 2 h.
-#    Ett dyrt block behålls bara om värmen kan köpas billigare någon annan
-#    gång: priset lika många timmar efteråt är minst Q/längd lägre, ELLER
-#    någon av förvärmningstimmarna före är minst förvärmmarginalen billigare.
-#    Skillnaden måste också vara minst "minsta prisskillnad" i öre, så att
-#    styrningen låter bli dagar när all el är billig. Är förvärmning höjning 0
-#    räknas bara timmarna efter, eftersom inget då köps före blocket.
+#  - Dyra block: alla tänkbara block på "minst i rad" till "max i rad" timmar
+#    provas. Varje timme måste vara över prisdygnets snitt och blocket i
+#    genomsnitt minst X % över.
+#    Besparing = blockets snitt minus snittet lika många timmar EFTER (då köps
+#    värmen igen), eller billigaste förvärmningstimmen FÖRE om den är lägre.
+#    Den ska vara minst Q % / blockets längd och minst "minsta prisskillnad" i öre.
+#    Blocket som sparar mest väljs först, sedan nästa som får plats: minst
+#    2 normala timmar (eller lika många som blocket) emellan, så att värmen
+#    verkligen hinner köpas igen, och högst N dyra timmar per prisdygn.
+#    Är priserna efter blocket okända blir det inget block.
+#    Är förvärmning höjning 0 räknas bara timmarna efter.
 #    Timmarna före ett dyrt block = "forvarm" om de är minst
 #    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
 #    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
@@ -92,7 +94,7 @@ input_number:
     step: 0.5
     unit_of_measurement: "°C"
     mode: box
-  vp_forvarm_hojning:         # förslag 0.5
+  vp_forvarm_hojning:         # förslag 0
     name: VP förvärmning höjning
     min: 0
     max: 2
@@ -112,7 +114,7 @@ input_number:
     max: 8
     step: 1
     mode: box
-  vp_max_dyra_i_rad:          # förslag 3
+  vp_max_dyra_i_rad:          # förslag 2
     name: VP max dyra timmar i rad
     min: 1
     max: 6
@@ -130,7 +132,7 @@ input_number:
     max: 3
     step: 1
     mode: box
-  vp_dyr_marginal:            # förslag 10
+  vp_dyr_marginal:            # förslag 5
     name: VP dyr = över dygnssnitt med
     min: 0
     max: 50
@@ -244,13 +246,19 @@ template:
         response_variable: svar
         continue_on_error: true
       # Väderprognos per timme. Första weather-entiteten används (t.ex. Met.no).
-      - action: weather.get_forecasts
-        target:
-          entity_id: "{{ states.weather | map(attribute='entity_id') | list | first | default('weather.forecast_hem') }}"
-        data:
-          type: hourly
-        response_variable: vader
-        continue_on_error: true
+      # Saknas väder hoppas steget över, annars skulle hela planen avbrytas.
+      - variables:
+          vader: {}
+          vader_id: "{{ states.weather | map(attribute='entity_id') | list | first | default('') }}"
+      - if: "{{ vader_id != '' and states(vader_id) not in ['unavailable', 'unknown'] }}"
+        then:
+          - action: weather.get_forecasts
+            target:
+              entity_id: "{{ vader_id }}"
+            data:
+              type: hourly
+            response_variable: vader
+            continue_on_error: true
       - variables:
           prognos_ny: >
             {%- set rader = ((vader.values() | list | first).forecast | default([]))
@@ -268,7 +276,7 @@ template:
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set nya_ts = prognos_ny | map(attribute='ts') | list %}
             {%- set gamla = (state_attr('sensor.vp_elplan', 'prognos') or [])
-                  | rejectattr('ts', 'in', nya_ts) | selectattr('ts', 'ge', h0 - 10) | list %}
+                  | rejectattr('ts', 'in', nya_ts) | selectattr('ts', 'ge', h0 - 34) | list %}
             {{ (gamla + prognos_ny) | selectattr('ts', 'lt', h0 + 50) | sort(attribute='ts') }}
       # 1) Nya priser (timmedel) + tidigare sparade -> priser [{ts, p}]
       - variables:
@@ -288,7 +296,7 @@ template:
             {%- endfor %}
             {%- set nya_ts = nya.l | map(attribute='ts') | list %}
             {%- set gamla = (state_attr('sensor.vp_elplan', 'priser') or [])
-                  | rejectattr('ts', 'in', nya_ts) | selectattr('ts', 'ge', h0 - 10) | list %}
+                  | rejectattr('ts', 'in', nya_ts) | selectattr('ts', 'ge', h0 - 34) | list %}
             {{ (gamla + nya.l) | sort(attribute='ts') }}
       # 2) Plan
       - variables:
@@ -297,7 +305,7 @@ template:
             {%- set K = states('input_number.vp_max_dyra_i_rad') | int(3) %}
             {%- set F = states('input_number.vp_forvarm_timmar') | int(2) %}
             {%- set M = states('input_number.vp_vv_billiga') | int(3) %}
-            {%- set marg = 1 + (states('input_number.vp_dyr_marginal') | float(10)) / 100 %}
+            {%- set marg = (states('input_number.vp_dyr_marginal') | float(10)) / 100 %}
             {%- set fm = 1 - (states('input_number.vp_forvarm_marginal') | float(15)) / 100 %}
             {%- set vvm = 1 - (states('input_number.vp_vv_marginal') | float(20)) / 100 %}
             {%- set Q = (states('input_number.vp_aterhamtning_krav') | float(10)) / 100 %}
@@ -313,7 +321,8 @@ template:
             {%- set prog = prognos if prognos is defined else [] %}
             {%- set h0 = (as_timestamp(today_at()) // 3600) | int %}
             {%- set tp = namespace(l=[]) %}
-            {%- for x in priser if x.ts - h0 >= -10 and x.ts - h0 < 49 %}
+            {#- Räkna från 14:00 i förrgår, så att redan gjorda val inte ändras vid midnatt #}
+            {%- for x in priser if x.ts - h0 >= -34 and x.ts - h0 < 49 %}
               {%- set u = prog | selectattr('ts', 'eq', x.ts) | map(attribute='t') | list %}
               {#- Timmar strax före prognosens början får prognosens första värde #}
               {%- if not u and prog and 0 < prog[0].ts - x.ts <= 12 %}{%- set u = [prog[0].t] %}{%- endif %}
@@ -333,130 +342,67 @@ template:
                 {%- set dag = alla | selectattr('ts', 'gt', max_ts - 24) | list %}
               {%- endif %}
               {%- set snitt = (dag | map(attribute='p') | sum) / (dag | count) %}
-              {%- set n_dyrare = dag | selectattr('p', 'gt', t.p) | list | count %}
               {%- set n_billigare = dag | selectattr('p', 'lt', t.p) | list | count %}
-              {%- set dyr = n_dyrare < N and t.p > snitt * marg
-                    and (t.ute is none or t.ute >= mkall) %}
+              {#- over = får ingå i ett dyrt block. Blockets snitt måste dessutom nå gränsen #}
+              {%- set over = t.p > snitt and (t.ute is none or t.ute >= mkall) %}
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
-                                      'ute': t.ute, 'dyr': dyr, 'vv': n_billigare < M and not dyr and t.p <= snitt * vvm
+                                      'ute': t.ute, 'over': over, 'grans': snitt + (snitt | abs) * marg, 'vv': n_billigare < M and not over and t.p <= snitt * vvm
                                             and snitt - t.p >= D}] %}
             {%- endfor %}
-            {#- Max i rad: en följd av kandidattimmar längre än K (2 när det är kallt
-                ute) kortas till de K sammanhängande timmar som är DYRAST. Resten,
-                minst en timme ifrån, prövas på nytt som egna block. #}
-            {%- set kand = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
-            {%- set q = namespace(seg=[], valda=[]) %}
-            {%- for s0 in kand if (s0 - 1) not in kand %}
-              {%- set lg = namespace(n=1) %}
-              {%- for k in range(1, 48) %}
-                {%- if (s0 + k) in kand and lg.n == k %}{%- set lg.n = k + 1 %}{%- endif %}
-              {%- endfor %}
-              {%- set q.seg = q.seg + [[s0, lg.n]] %}
-            {%- endfor %}
-            {%- for varv in range(6) %}
-              {%- set nya = namespace(seg=[]) %}
-              {%- for sg in q.seg %}
-                {%- set s0 = sg[0] %}
-                {%- set n = sg[1] %}
-                {%- set utes = ns.l | selectattr('ts', 'ge', s0) | selectattr('ts', 'lt', s0 + n)
-                                    | map(attribute='ute') | reject('none') | list %}
-                {%- set Kt = K if (not utes or utes | min >= kall) else [K, 2] | min %}
-                {%- if n <= Kt %}
-                  {%- set q.valda = q.valda + range(s0, s0 + n) | list %}
-                {%- else %}
-                  {%- set best = namespace(o=0, sum=-1) %}
-                  {%- for o in range(0, n - Kt + 1) %}
-                    {%- set sm = ns.l | selectattr('ts', 'ge', s0 + o) | selectattr('ts', 'lt', s0 + o + Kt)
-                                      | map(attribute='p') | sum %}
-                    {%- if sm > best.sum %}{%- set best.o = o %}{%- set best.sum = sm %}{%- endif %}
-                  {%- endfor %}
-                  {%- set q.valda = q.valda + range(s0 + best.o, s0 + best.o + Kt) | list %}
-                  {%- if best.o - 1 > 0 %}{%- set nya.seg = nya.seg + [[s0, best.o - 1]] %}{%- endif %}
-                  {%- set hs = s0 + best.o + Kt + 1 %}
-                  {%- if s0 + n - hs > 0 %}{%- set nya.seg = nya.seg + [[hs, s0 + n - hs]] %}{%- endif %}
-                {%- endif %}
-              {%- endfor %}
-              {%- set q.seg = nya.seg %}
-            {%- endfor %}
-            {%- set ny0 = namespace(l=[]) %}
-            {%- for t in ns.l %}
-              {%- set ny0.l = ny0.l + [dict(t, dyr=t.ts in q.valda)] %}
-            {%- endfor %}
-            {%- set ns.l = ny0.l %}
-            {#- Minsta blocklängd: ett ensamt dyrt timme förlängs med den dyraste
-                grannen om den kostar högst 5 % mindre och inte slår ihop blocket
-                med ett annat block (max K i rad). Annars blir timmen normal. #}
-            {%- set L = states('input_number.vp_min_dyra_i_rad') | int(2) %}
-            {%- set dyr_ts = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
-            {%- if L >= 2 %}
-              {%- set bl = namespace(d=dyr_ts) %}
-              {%- for ts in dyr_ts if (ts - 1) not in dyr_ts and (ts + 1) not in dyr_ts %}
-                {%- set p = (ns.l | selectattr('ts', 'eq', ts) | first).p %}
-                {%- set kand = namespace(ts=none, p=-1) %}
-                {%- for g in [ts - 1, ts + 1] %}
-                  {%- set gx = ns.l | selectattr('ts', 'eq', g) | list %}
-                  {%- set bortom = g - 1 if g < ts else g + 1 %}
-                  {%- if gx and g not in bl.d and bortom not in bl.d
-                        and gx[0].p >= p * 0.95 and gx[0].p > kand.p and K >= 2
-                        and (gx[0].ute is none or gx[0].ute >= mkall) %}
-                    {%- set kand.ts = g %}
-                    {%- set kand.p = gx[0].p %}
+            {#- 1. Alla tänkbara block. v = vad blocket sparar totalt (kr per kW). Värmen köps
+                igen de n timmarna efter, eller i förvärmningstimmen före om den är billigare. #}
+            {%- set L = [states('input_number.vp_min_dyra_i_rad') | int(2), K] | min %}
+            {%- set bl = namespace(l=[]) %}
+            {%- for i in range(ns.l | count) if ns.l[i].over %}
+              {%- for n in range([L, 1] | max, K + 1) %}
+                {%- set blk = ns.l[i:i + n] %}
+                {%- set utes = blk | map(attribute='ute') | reject('none') | list %}
+                {%- if blk | count == n and blk | rejectattr('over') | list | count == 0
+                      and blk[-1].ts == blk[0].ts + n - 1
+                      and (n <= 2 or not utes or utes | min >= kall) %}
+                  {%- set pb = (blk | map(attribute='p') | sum) / n %}
+                  {%- set efter = ns.l | selectattr('ts', 'gt', blk[-1].ts) | selectattr('ts', 'le', blk[-1].ts + n)
+                                       | map(attribute='p') | list %}
+                  {#- Högst 2 h bakåt: så långt är det garanterat normalt läge #}
+                  {%- set fore = ns.l | selectattr('ts', 'ge', blk[0].ts - [F, 2] | min) | selectattr('ts', 'lt', blk[0].ts)
+                                      | map(attribute='p') | list %}
+                  {%- set sp = namespace(l=[0]) %}
+                  {%- set dyrt = pb > (blk | map(attribute='grans') | sum) / n %}
+                  {%- if dyrt and efter | count == n and pb - (efter | sum) / n >= [pb * Q / n, D] | max %}
+                    {%- set sp.l = sp.l + [pb - (efter | sum) / n] %}
                   {%- endif %}
-                {%- endfor %}
-                {%- if kand.ts is not none %}
-                  {%- set bl.d = bl.d + [kand.ts] %}
-                {%- else %}
-                  {%- set bl.d = bl.d | reject('eq', ts) | list %}
-                {%- endif %}
-              {%- endfor %}
-              {%- set dyr_ts = bl.d %}
-              {%- set ny = namespace(l=[]) %}
-              {%- for t in ns.l %}
-                {%- set d = t.ts in dyr_ts %}
-                {%- set ny.l = ny.l + [dict(t, dyr=d, vv=t.vv and not d)] %}
-              {%- endfor %}
-              {%- set ns.l = ny.l %}
-            {%- endif %}
-            {#- Värmen som inte köps under ett dyrt block måste köpas någon annan gång:
-                - EFTER (återhämtning): snittpriset de lika många timmarna efter är
-                  minst Q/längd lägre (1 h: Q, 2 h: Q/2, 3 h: Q/3), eller
-                - FÖRE (förvärmning): någon av de F timmarna före kostar högst
-                  (1 - förvärmmarginal) x blockets snitt – då förvärmer planen där.
-                Båda kräver dessutom att skillnaden är minst D kr.
-                Blocket behålls om något av villkoren uppfylls. Saknas priser efter
-                blocket behålls det preliminärt. #}
-            {%- if Q > 0 or D > 0 %}
-              {%- set d = ns.l | selectattr('dyr') | map(attribute='ts') | list %}
-              {%- set beh = namespace(d=d) %}
-              {%- for s in d if (s - 1) not in d %}
-                {%- set lg = namespace(n=1) %}
-                {%- for k in range(1, 8) %}
-                  {%- if (s + k) in d and lg.n == k %}{%- set lg.n = k + 1 %}{%- endif %}
-                {%- endfor %}
-                {%- set blk = ns.l | selectattr('ts', 'ge', s) | selectattr('ts', 'lt', s + lg.n)
-                                   | map(attribute='p') | list %}
-                {%- set ater = ns.l | selectattr('ts', 'ge', s + lg.n) | selectattr('ts', 'lt', s + 2 * lg.n)
-                                    | map(attribute='p') | list %}
-                {%- set fore = ns.l | selectattr('ts', 'ge', s - F) | selectattr('ts', 'lt', s)
-                                    | rejectattr('dyr') | map(attribute='p') | list %}
-                {%- if ater %}
-                  {%- set pb = (blk | sum) / (blk | count) %}
-                  {%- set pr = (ater | sum) / (ater | count) %}
-                  {%- set efter_ok = (pb - pr) >= [pb * Q / lg.n, D] | max %}
-                  {%- set fore_ok = F > 0 and fore | count > 0 and (fore | min) <= [pb * fm, pb - D] | min %}
-                  {%- if not efter_ok and not fore_ok %}
-                    {%- set beh.d = beh.d | reject('in', range(s, s + lg.n) | list) | list %}
+                  {%- if dyrt and fore and (fore | min) <= [pb * fm, pb - D] | min %}
+                    {%- set sp.l = sp.l + [pb - (fore | min)] %}
+                  {%- endif %}
+                  {%- if sp.l | max > 0 %}
+                    {%- set bl.l = bl.l + [{'s': blk[0].ts, 'n': n, 'pb': pb, 'v': ((sp.l | max) * n) | round(4),
+                                            'b': blk[0].b}] %}
                   {%- endif %}
                 {%- endif %}
               {%- endfor %}
-              {%- set ny2 = namespace(l=[]) %}
-              {%- for t in ns.l %}
-                {%- set ny2.l = ny2.l + [dict(t, dyr=t.ts in beh.d)] %}
+            {%- endfor %}
+            {#- 2. Ta det som sparar mest, sedan nästa som får plats (vila emellan, tak N per prisdygn;
+                hela blocket räknas till prisdygnet där det börjar) #}
+            {%- set val = namespace(block=[]) %}
+            {%- for c in bl.l | sort(attribute='v,pb', reverse=true) %}
+              {%- set fri = namespace(ok=true) %}
+              {%- for x in val.block %}
+                {%- set a = c if c.s < x.s else x %}
+                {%- set z = x if c.s < x.s else c %}
+                {%- if z.s - (a.s + a.n) < [2, a.n] | max %}{%- set fri.ok = false %}{%- endif %}
               {%- endfor %}
-              {%- set ns.l = ny2.l %}
-            {%- endif %}
+              {%- if fri.ok and val.block | selectattr('b', 'eq', c.b) | map(attribute='n') | sum + c.n <= N %}
+                {%- set val.block = val.block + [c] %}
+              {%- endif %}
+            {%- endfor %}
+            {%- set dyra = namespace(l=[]) %}
+            {%- for x in val.block %}{%- set dyra.l = dyra.l + range(x.s, x.s + x.n) | list %}{%- endfor %}
+            {%- set med = namespace(l=[]) %}
+            {%- for t in ns.l %}{%- set med.l = med.l + [dict(t, dyr=t.ts in dyra.l)] %}{%- endfor %}
+            {%- set ns.l = med.l %}
+            {#- Visa från 14:00 igår #}
             {%- set ut = namespace(l=[]) %}
-            {%- for t in ns.l %}
+            {%- for t in ns.l if t.ts - h0 >= -10 %}
               {%- set kommande = ns.l | selectattr('ts', 'gt', t.ts) | selectattr('ts', 'le', t.ts + F)
                                       | selectattr('dyr') | list %}
               {%- set kp = (kommande | map(attribute='p') | sum) / (kommande | count) if kommande else 0 %}
