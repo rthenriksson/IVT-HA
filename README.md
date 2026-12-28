@@ -64,12 +64,12 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP lägsta rumstemp (skydd) | 19,5 °C | Under detta sänks inget |
 | VP sänkning dyra timmar | 1 K | Börvärde − 1 under dyra timmar |
 | VP förvärmning höjning | 0 | Av. Gav ingen komfortvinst vid +2 °C men framledning 44 °C (22 dec). Prova 0,5 K när det är kallt |
-| VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är marginalen nedan |
-| VP max dyra timmar i rad | 2 | Därefter minst en normal timme |
-| VP minst dyra timmar i rad | 2 | Ensam dyr timme förlängs med lika dyr granne eller blir normal |
+| VP antal dyra timmar per dygn | 6 | Tak per prisdygn 14–14 – det egentliga filtret är minsta prisskillnad |
+| VP max dyra timmar i rad | 2 | Därefter minst 2 normala timmar |
+| VP minst dyra timmar i rad | 2 | Kortare block ger knappt effekt på radiatorer |
 | VP minsta prisskillnad | 20 öre | Dyrt block, förvärmning och VV-timmar kräver minst så stor skillnad i kr. 0 = av |
 | VP krav prisfall efter dyrt block | 10 % | Delas med blockets längd (2 h → 5 %). Annars slopas blocket |
-| VP dyr = över dygnssnitt med | 10 % | Platta dygn ger inga dyra timmar |
+| VP dyr = över dygnssnitt med | 5 % | Gäller blockets genomsnitt |
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
 | VP varmvatten normalläge | Eko+ | Läget när priset varken är dyrt eller billigt (Eko+ 48 °C / Eko 50 °C) |
@@ -101,22 +101,19 @@ helt känt. Ett ofullständigt (framtida) prisdygn jämförs preliminärt med de
 timmarna och räknas om när priserna kommer.
 
 **Lägen per timme**
-- `dyr` – bland de N dyraste i prisdygnet *och* minst X % över snittet. En längre följd
-  kortas till de K sammanhängande timmar som **sparar mest** (2 när prognosen är under
-  *kallt ute*), alltså där elen blir billigast direkt efteråt. Är priset högt och platt
-  15–18 väljs därför 17–18, inte 15–16. Blocket får sluta en timme efter följden om den
-  timmen kostar högst 5 % mindre. Resten prövas som egna block. Under *ingen sänkning* blir inga timmar dyra.
-  En ensam dyr timme förlängs med den dyraste grannen om den kostar högst 5 % mindre och
-  inte slår ihop två block; annars blir den normal (en timmes sänkning ger knappt effekt på
-  radiatorer men kostar två skrivningar).
-  **Före eller efter:** värmen som inte köps under blocket måste köpas en annan gång. Blocket
-  behålls om *antingen* snittpriset lika många timmar efteråt (återhämtning) är minst
-  *krav/längd* lägre (10 % → 1 h 10 %, 2 h 5 %, 3 h 3,3 %), *eller* någon av
-  förvärmningstimmarna före är minst *förvärmmarginalen* (15 %) billigare – då förvärmer
-  planen där. Idé från nordpool-spot-cutoff-optimizer (förvärmning → avstängning →
-  återhämtning). Platta prisdygn ger därför inga dyra block alls – det är avsiktligt.
-  Skillnaden måste dessutom vara minst *VP minsta prisskillnad* i öre: 50 % av nästan ingenting
-  är fortfarande ingenting. Med förvärmning 0 räknas bara timmarna efter blocket.
+- `dyr` – planen provar alla tänkbara block på *minst* till *max i rad* timmar (2 när prognosen
+  är under *kallt ute*, inga alls under *ingen sänkning*) och tar dem som **sparar mest**:
+  1. Varje timme ligger över prisdygnets snitt, och blocket i genomsnitt minst X % över.
+  2. Värmen som inte köps under blocket måste köpas en annan gång. Besparingen är därför
+     blockets snitt minus snittet lika många timmar **efter** (återhämtning), eller minus
+     billigaste timmen upp till 2 h **före** om förvärmning används och den är lägre.
+  3. Besparingen ska vara minst *VP minsta prisskillnad* i öre, och minst *krav/längd* i procent
+     (10 % → 2 h 5 %). Förvärmning kräver dessutom *förvärmmarginalen* (15 %).
+  4. Bästa blocket väljs först, sedan nästa som får plats: minst 2 normala timmar emellan (eller
+     lika många som blocket), och högst N dyra timmar per prisdygn.
+
+  Platta prisdygn ger därför inga dyra block alls – det är avsiktligt. Är priserna efter ett
+  block okända blir det inget block förrän de kommit.
 - `forvarm` – någon av de F timmarna före en dyr timme, *om* den är minst Y % billigare än de dyra,
   **eller** när prognosen för kommande 6 h är minst *förvärm inför temperaturfall* grader kallare
   än nu och priset inte ligger över snittet.

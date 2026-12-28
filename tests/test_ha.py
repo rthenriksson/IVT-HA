@@ -203,3 +203,25 @@ async def test_pris_mot_snitt_nya_namn_samma_id(hass, tmp_path, monkeypatch):
                     "sensor.vp_besparing_manad": "VP pris mot snitt månad"}.items():
         assert hass.states.get(e) is not None, e
         assert hass.states.get(e).name == namn
+
+
+@pytest.mark.parametrize("entitet", [None, "unavailable"])
+async def test_utan_vader_raknas_planen_anda(vp, entitet):
+    vp.hass.services.async_remove("weather", "get_forecasts")
+    if entitet:
+        await vp.satt("weather.hem", entitet)
+    else:
+        vp.hass.states.async_remove("weather.hem")
+    await vp.strom("vp_prisstyrning", True)
+    fore = vp.hass.states.get("sensor.vp_elplan").attributes["uppdaterad"]
+    await vp.klocka(17)
+    a = vp.hass.states.get("sensor.vp_elplan").attributes
+    assert a["uppdaterad"] != fore and a["vader_ok"] is False and a["tibber_ok"] is True
+    assert vp.ar("sensor.vp_lage") == "dyr" and float(vp.ar(TEMP)) == 19
+
+
+async def test_med_vader_sparas_prognosen(vp):
+    await vp.klocka(16)
+    a = vp.hass.states.get("sensor.vp_elplan").attributes
+    assert a["vader_ok"] is True and len(a["prognos"]) > 20
+    assert any(x["ute"] == 3.0 for x in a["plan"])
