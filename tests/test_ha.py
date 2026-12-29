@@ -225,3 +225,51 @@ async def test_med_vader_sparas_prognosen(vp):
     a = vp.hass.states.get("sensor.vp_elplan").attributes
     assert a["vader_ok"] is True and len(a["prognos"]) > 20
     assert any(x["ute"] == 3.0 for x in a["plan"])
+
+
+async def test_elforbrukning_per_dygn(hass, freezer):
+    """Uppgradering mitt på dygnet, första natten och nästa dygn."""
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache_with_extra_data
+    await hass.config.async_set_time_zone("Europe/Stockholm")
+
+    async def klocka(d, h, m, s=0):
+        t = datetime.datetime(2026, 12, d, h, m, s, tzinfo=TZ)
+        freezer.move_to(t)
+        async_fire_time_changed(hass, t)
+        for _ in range(3):
+            await hass.async_block_till_done()
+
+    def raknare(varme, vv, el):              # pumpens total innehåller även 24 kWh kyla
+        for e, v in {"nrgconscompheating": 1000 + varme, "dhw_nrgconscomp": 200 + vv,
+                     "auxelecheatnrgconstotal": 50 + el, "nrgconstotal": 1274 + varme + vv + el}.items():
+            hass.states.async_set(f"sensor.boiler_{e}", str(v))
+
+    def tal(e):
+        return float(hass.states.get(e).state)
+
+    freezer.move_to(datetime.datetime(2026, 12, 29, 8, 0, tzinfo=TZ))
+    # Sparat från den gamla versionen: ingen total
+    extra = {"native_value": "2026-12-29", "native_unit_of_measurement": None}
+    mock_restore_cache_with_extra_data(hass, [(State("sensor.vp_raknare_dygnsstart", "2026-12-29", {
+        "datum": "2026-12-29", "varme_ut": 0, "varme_in": 1000, "vv_ut": 0, "vv_in": 200, "el": 50}), extra)])
+    raknare(6, 1, 0)                         # 7 kWh redan före uppgraderingen
+    hass.states.async_set("sensor.vp_utetemp_medel_24h", "4.2")
+    cfg = yaml.safe_load((ROT / "packages/vp_matning.yaml").read_text(encoding="utf-8"))
+    assert await async_setup_component(hass, "template", {"template": cfg["template"]})
+    await hass.async_block_till_done()
+    await klocka(29, 8, 5)
+    assert tal("sensor.vp_elforbrukning_idag") == 7
+    raknare(19, 2, 1)
+    await klocka(29, 23, 59, 50)
+    s = hass.states.get("sensor.vp_elforbrukning_dygn")
+    assert float(s.state) == 22
+    assert [s.attributes[k] for k in ("varme", "varmvatten", "elpatron")] == [19, 2, 1]
+    await klocka(30, 0, 0)
+    assert tal("sensor.vp_elforbrukning_idag") == 0 and tal("sensor.vp_elforbrukning_dygn") == 22
+    raknare(24, 2, 1)
+    await klocka(30, 9, 0)
+    assert tal("sensor.vp_elforbrukning_idag") == 5
+    hass.states.async_set("sensor.boiler_nrgconstotal", "unavailable")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.vp_elforbrukning_idag").state == "unavailable"

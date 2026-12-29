@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.12 – 2026-12-29
+- **Elförbrukning per dygn** på Uppföljning: egen kurva under COP och ovanför utetemp, stapelgraf för
+  de senaste 14 dygnen, förbrukning idag och fördelning på värme, varmvatten och elpatron.
+- Nya sensorer *VP elförbrukning idag* och *VP elförbrukning dygn* (sparas 23:59:50), från pumpens
+  egen totalräknare. Styrningen är oförändrad.
+
 ## v2.11 – 2026-12-28
 - **Enklare och bättre blockval:** alla tänkbara block provas, och det som sparar mest väljs först.
   Ersätter stegen "N dyraste → korta → förläng → godkänn". *VP antal dyra timmar* är nu bara ett tak.

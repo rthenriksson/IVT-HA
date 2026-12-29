@@ -579,11 +579,13 @@ views:
             color: teal
             grid_options: {columns: 6}
           - type: history-graph
-            title: COP och utetemp (14 dygn)
+            title: COP, förbrukning och utetemp (14 dygn)
             hours_to_show: 336
             entities:
               - entity: sensor.vp_cop_varme_dygn
                 name: COP värme
+              - entity: sensor.vp_elforbrukning_dygn
+                name: Elförbrukning per dygn
               - entity: sensor.vp_utetemp_medel_24h
                 name: Utetemp medel
           - type: markdown
@@ -601,6 +603,39 @@ views:
           - type: heading
             heading: Energi och drift
             icon: mdi:lightning-bolt
+          - type: tile
+            entity: sensor.vp_elforbrukning_idag
+            name: Förbrukning idag
+            icon: mdi:lightning-bolt
+            color: amber
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.vp_elforbrukning_dygn
+            name: Senaste dygn
+            icon: mdi:calendar-check
+            color: amber
+            grid_options: {columns: 6}
+          # Pumpens egen räknare: kompressor + elpatron
+          - type: statistics-graph
+            title: Total elförbrukning per dygn (kWh)
+            entities:
+              - entity: sensor.boiler_nrgconstotal
+                name: Totalt
+            stat_types: [change]
+            period: day
+            days_to_show: 14
+            chart_type: bar
+            hide_legend: true
+          - type: markdown
+            text_only: true
+            content: >-
+              {%- set e = 'sensor.vp_elforbrukning_dygn' -%}
+              {%- if has_value(e) -%}
+              **Senaste dygn:** {{ states(e) }} kWh vid {{ state_attr(e, 'utetemp_medel') }} °C ute.
+              Värme {{ state_attr(e, 'varme') }} · varmvatten {{ state_attr(e, 'varmvatten') }} · elpatron {{ state_attr(e, 'elpatron') }} kWh.
+              {%- else -%}
+              Senaste dygn sparas första gången kl. 23:59.
+              {%- endif -%}
           - type: statistics-graph
             title: Kompressorenergi per läge (kWh/dygn)
             entities:

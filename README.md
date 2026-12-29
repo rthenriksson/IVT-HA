@@ -145,6 +145,8 @@ automationen tillbaka det inom 15 min.
 - **COP per dygn** ur pumpens egna räknare (hela kWh → ±5 % per dygn; titta på flera dygn och
   jämför vid samma utetemp). Dygnsvärdet sparas 23:59:50 tillsammans med utetemp,
   tempdiff, designtemp, offset och antal starter.
+- **Elförbrukning per dygn** ur pumpens totalräknare (kompressor + elpatron, hela kWh), tillsammans
+  med COP och utetemp. Fördelning på värme, varmvatten och elpatron visas för senaste dygnet.
 - **Energi per läge** (kWh/dygn och månad), **kompressorstarter**, **korta körningar** (loggas
   med orsak: värme/varmvatten/avfrostning) och notis vid många starter.
 
