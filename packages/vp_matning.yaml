@@ -215,8 +215,34 @@ template:
             {%- set nollstall = (this.attributes.datum | default('')) != (now().date() | string)
                   or not (this.attributes.el | default(none) is number) %}
             {{ states('sensor.boiler_auxelecheatnrgconstotal') | float(none) if nollstall else this.attributes.el }}
+          # Pumpens egen totalräknare (kompressor + elpatron). Saknas startvärdet mitt på dygnet
+          # (första gången) räknas det fram ur de andra tre, så att första dygnet blir rätt.
+          total: >
+            {%- set nu = states('sensor.boiler_nrgconstotal') | float(none) %}
+            {%- set a = this.attributes %}
+            {%- set nytt = (a.datum | default('')) != (now().date() | string) %}
+            {%- if not nytt and a.total | default(none) is number %}{{ a.total }}
+            {%- elif not nytt and nu is not none and a.varme_in | default(none) is number
+                  and a.vv_in | default(none) is number and a.el | default(none) is number
+                  and has_value('sensor.boiler_nrgconscompheating') and has_value('sensor.boiler_dhw_nrgconscomp')
+                  and has_value('sensor.boiler_auxelecheatnrgconstotal') %}
+              {{- nu - (states('sensor.boiler_nrgconscompheating') | float - a.varme_in)
+                     - (states('sensor.boiler_dhw_nrgconscomp') | float - a.vv_in)
+                     - (states('sensor.boiler_auxelecheatnrgconstotal') | float - a.el) }}
+            {%- else %}{{ nu }}{%- endif %}
 
   - sensor:
+      - name: VP elförbrukning idag
+        unique_id: vp_elforbrukning_idag
+        icon: mdi:lightning-bolt
+        unit_of_measurement: kWh
+        state_class: measurement
+        availability: >
+          {{ has_value('sensor.boiler_nrgconstotal')
+             and state_attr('sensor.vp_raknare_dygnsstart', 'total') is number }}
+        state: >
+          {{ (states('sensor.boiler_nrgconstotal') | float(0)
+              - state_attr('sensor.vp_raknare_dygnsstart', 'total')) | round(1) }}
       - name: VP COP värme idag
         unique_id: vp_cop_varme_idag
         state_class: measurement
@@ -233,6 +259,20 @@ template:
       - trigger: time
         at: "23:59:50"
     sensor:
+      - name: VP elförbrukning dygn
+        unique_id: vp_elforbrukning_dygn
+        icon: mdi:lightning-bolt
+        unit_of_measurement: kWh
+        state_class: measurement
+        state: >
+          {%- set start = state_attr('sensor.vp_raknare_dygnsstart', 'total') %}
+          {{ (states('sensor.boiler_nrgconstotal') | float(0) - start) | round(1)
+             if has_value('sensor.boiler_nrgconstotal') and start is number else none }}
+        attributes:
+          varme: "{{ (states('sensor.boiler_nrgconscompheating') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'varme_in') | float(0))) }}"
+          varmvatten: "{{ (states('sensor.boiler_dhw_nrgconscomp') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'vv_in') | float(0))) }}"
+          elpatron: "{{ (states('sensor.boiler_auxelecheatnrgconstotal') | float(0) - (state_attr('sensor.vp_raknare_dygnsstart', 'el') | float(0))) }}"
+          utetemp_medel: "{{ states('sensor.vp_utetemp_medel_24h') }}"
       - name: VP COP värme dygn
         unique_id: vp_cop_varme_dygn
         state_class: measurement
