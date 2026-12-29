@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.12.1 – 2026-12-29
+- Panel: *Nästa* på Översikt skriver "imorgon" när bytet sker nästa dygn.
+
 ## v2.12 – 2026-12-29
 - **Elförbrukning per dygn** på Uppföljning: egen kurva under COP och ovanför utetemp, stapelgraf för
   de senaste 14 dygnen, förbrukning idag och fördelning på värme, varmvatten och elpatron.

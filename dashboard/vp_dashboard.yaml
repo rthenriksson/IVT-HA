@@ -104,7 +104,8 @@ views:
                  ~ ('  ·  💧 billig VV-timme' if state_attr('sensor.vp_lage','varmvatten_billig') else '')] -%}
               {%- set kommande = plan | selectattr('ts','gt',nu) | rejectattr('lage','eq',lage) | list -%}
               {%- if kommande -%}
-                {%- set r = r + ['Nästa: **' ~ namn.get(kommande[0].lage, kommande[0].lage) ~ '** kl. ' ~ ('%02d:00' % kommande[0].h)] -%}
+                {%- set dag = '' if (kommande[0].ts * 3600) | timestamp_custom('%Y-%m-%d') == now().date() | string else 'imorgon ' -%}
+                {%- set r = r + ['Nästa: **' ~ namn.get(kommande[0].lage, kommande[0].lage) ~ '** ' ~ dag ~ 'kl. ' ~ ('%02d:00' % kommande[0].h)] -%}
               {%- endif -%}
               {%- if not is_state('input_boolean.vp_prisstyrning','on') -%}
                 {%- set r = r + ['_Prisstyrningen är avstängd – planen visas men pumpen påverkas inte._'] -%}
