@@ -273,3 +273,20 @@ async def test_elforbrukning_per_dygn(hass, freezer):
     hass.states.async_set("sensor.boiler_nrgconstotal", "unavailable")
     await hass.async_block_till_done()
     assert hass.states.get("sensor.vp_elforbrukning_idag").state == "unavailable"
+
+
+async def test_nasta_skriver_imorgon(hass, freezer):
+    from homeassistant.helpers.template import Template
+    await hass.config.async_set_time_zone("Europe/Stockholm")
+    freezer.move_to(datetime.datetime(2026, 12, 29, 15, 20, tzinfo=TZ))
+    panel = yaml.safe_load((ROT / "dashboard/vp_dashboard.yaml").read_text(encoding="utf-8"))
+    mall = [k["content"] for v in panel["views"] for s in v["sections"] for k in s["cards"]
+            if "Nästa: " in str(k.get("content"))][0]
+    h0 = int(datetime.datetime(2026, 12, 29, tzinfo=TZ).timestamp() // 3600)
+    hass.states.async_set("sensor.vp_lage", "normal", {"pris": 0.95, "snitt": 0.97})
+    for dyr, vantat in ((20, "** kl. 20:00"), (23, "** kl. 23:00"), (24, "** imorgon kl. 00:00"),
+                        (44, "** imorgon kl. 20:00")):
+        hass.states.async_set("sensor.vp_elplan", "x", {"plan": [
+            {"ts": h0 + h, "h": h % 24, "lage": "dyr" if h == dyr else "normal"} for h in range(48)]})
+        text = Template(mall, hass).async_render()
+        assert "Nästa: **🔴 Dyr timme – sänkt" + vantat in text, text
