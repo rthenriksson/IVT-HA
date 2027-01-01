@@ -84,3 +84,4 @@ I prioritetsordning. Gör **en ändring i taget**, följ COP några dygn vid jä
 | 2026-12-21 | Första dyra blocket, kl. 17–19 (börvärde 19 °C) | Rum 20,2 → 19,9 °C, framledningsmål ~32 → ~24 °C, ute +2 °C |
 | 2026-12-22 | Block 08–10 med förvärmning +0,5 K | Rum 20,2 → 19,9 °C, samma som utan. Framledning 44 °C → förvärmning satt till 0 |
 | 2026-12-22 | Block 16–19 (3 h) | Rum ner till 19,4 °C, men varmvatten före och efter samt öppen dörr. Max i rad satt till 2 |
+| 2026-12-31 | Block 18–20, första med nya urvalet | Rum 20,0 → 19,7 °C, åter 19,9 vid 22. Omstart 20:30, framledning 41,5 °C. Extra start 23:00 av ensam VV-timme |

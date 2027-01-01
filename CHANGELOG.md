@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.13 – 2027-01-01
+- **Varmvatten laddas i en sammanhängande period** per prisdygn. Förut valdes de billigaste timmarna
+  var för sig; natten till 1 jan blev det 23 samt 04–05 och en extra kompressorstart.
+- Rekommendation *VP varmvatten billigaste timmar*: 3 → 2. Laddningen tog under 40 min.
+
 ## v2.12.1 – 2026-12-29
 - Panel: *Nästa* på Översikt skriver "imorgon" när bytet sker nästa dygn.
 

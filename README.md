@@ -73,7 +73,7 @@ Entiteter från EMS-ESP som används (standardnamn):
 | VP förvärmningstimmar | 2 | Timmar före dyrt block |
 | VP förvärm bara om billigare med | 15 % | Annars lönar det sig inte |
 | VP varmvatten normalläge | Eko+ | Läget när priset varken är dyrt eller billigt (Eko+ 48 °C / Eko 50 °C) |
-| VP varmvatten billigaste timmar | 3 | Komfort-läge dessa timmar |
+| VP varmvatten billigaste timmar | 2 | Komfort-läge den billigaste sammanhängande perioden, en gång per prisdygn |
 | VP varmvatten bara om billigare än snitt med | 20 % | Komfort (56 °C) ger sämre COP – lönar sig bara vid stor prisskillnad |
 | VP varmvatten lägsta tanktemp | 40 °C | Under detta används normalläget i dyra timmar i stället för Eko+. Med normalläge Eko+ gäller pumpens egen gräns (~36 °C) |
 | VP kallt ute under | −5 °C | Under detta högst 2 dyra timmar i rad |
@@ -118,7 +118,8 @@ timmarna och räknas om när priserna kommer.
   **eller** när prognosen för kommande 6 h är minst *förvärm inför temperaturfall* grader kallare
   än nu och priset inte ligger över snittet.
 - `normal` – övrigt.
-- Varmvatten (`vv`) – de M billigaste timmarna i prisdygnet, och bara om de ligger minst
+- Varmvatten (`vv`) – den billigaste **sammanhängande** perioden på M timmar i prisdygnet (en
+  laddning, ingen extra kompressorstart), och bara om den ligger minst
   V % under snittet. Annars normalläget.
 
 **Styrning** (bara när *VP prisstyrning aktiv* är på; skriver bara vid ändring, ca 4–8 ggr/dygn)

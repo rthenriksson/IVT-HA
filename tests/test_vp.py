@@ -22,7 +22,7 @@ Tester för VP prisstyrning – körs utan Home Assistant.
 8. Minsta prisskillnad i öre, och att förvärmning 0 inte räknas som förvärmning.
 9. Bästa block: ur en lång dyr period väljs timmarna som sparar mest, dvs. där
    elen blir billigast efteråt, inte bara de dyraste.
-10. Facit: blockvalet räknas om i ren Python och jämförs med mallen för 300
+10. Facit: blockvalet och varmvattenperioden räknas om i ren Python och jämförs med mallen för 300
     slumpade dygn och inställningar. Planen får inte ändras vid midnatt.
 
 Automationen testas i en riktig Home Assistant i tests/test_ha.py.
@@ -281,13 +281,22 @@ def test_aterhamtning_vv():
         c[h + 10] = 2.07
     if any(p["vv"] for p in plan_for(c).values()):
         FEL.append("VV C: inga VV-timmar väntat när natten bara är 10 % billigare")
+    # Fall F: billigast 23 samt 04-05 (som natten till 1 jan) -> bara 04-05, ingen ensam timme
+    f = [1.5] * 58
+    for h, p in {-1: 0.60, 0: 0.8, 1: 0.8, 2: 0.8, 3: 0.75, 4: 0.61, 5: 0.61, 6: 0.8}.items():
+        f[h + 10] = p
+    inp["input_number.vp_vv_billiga"] = "2"
+    vf = [h for h, x in plan_for(f).items() if x["vv"] and h < 14]
+    inp["input_number.vp_vv_billiga"] = "3"
+    if vf != [4, 5]:
+        FEL.append(f"VV F: väntat en laddning 04-05, fick {vf}")
     # Fall D: djup natt (35 % under snitt) -> VV-timmar finns
     d = [2.3] * 58
     for h in range(24, 30):
         d[h + 10] = 1.5
     if not any(p["vv"] for p in plan_for(d).values()):
         FEL.append("VV D: VV-timmar väntat när natten är 35 % billigare")
-    print("[återhämtning/VV] 5 fall testade")
+    print("[återhämtning/VV] 6 fall testade")
 
 
 # ------------------------------------------------------------------ 6. väder
@@ -520,6 +529,25 @@ def facit_block(p, g):
     return sorted(h for x in valda for h in x)
 
 
+def facit_vv(p, g):
+    """Billigaste sammanhängande M timmar per prisdygn, i ren Python."""
+    M, ut = g["vv_billiga"], []
+    for d in {(h - 14) // 24 for h in p}:
+        hs = sorted(h for h in p if (h - 14) // 24 == d)
+        full = [p[h] for h in hs] if len(hs) == 24 else [p[h] for h in sorted(p)[-24:]]
+        snitt = sum(full) / len(full)
+        val = []
+        for s in hs:
+            w = list(range(s, s + M))
+            if M and w[-1] <= hs[-1] and all(p[h] <= snitt for h in w):
+                m = round(sum(p[h] for h in w) / M, 4)
+                if m <= round(snitt, 4) * (1 - g["vv_marginal"] / 100) and round(snitt, 4) - m >= g["min_prisskillnad"] / 100:
+                    val.append((m, -s, w))
+        if val:
+            ut += min(val)[2]
+    return sorted(ut)
+
+
 def test_facit():
     cfg = yaml.safe_load((ROT / "packages/vp_prisstyrning.yaml").read_text(encoding="utf-8"))
     env = ny_env()
@@ -531,7 +559,8 @@ def test_facit():
              "min_dyra_i_rad": 2, "min_prisskillnad": rnd.choice([0, 10, 20, 40]),
              "forvarm_hojning": rnd.choice([0, 0, 0.5]), "forvarm_timmar": rnd.choice([1, 2, 3]),
              "forvarm_marginal": 15, "aterhamtning_krav": rnd.choice([5, 10]),
-             "dyr_marginal": rnd.choice([0, 5, 10])}
+             "dyr_marginal": rnd.choice([0, 5, 10]),
+             "vv_billiga": rnd.choice([0, 1, 2, 2, 3, 4]), "vv_marginal": rnd.choice([10, 20])}
         env.globals["states"] = lambda e, g=g: str(g.get(e.split(".vp_")[-1], "unknown"))
         niva, sv = rnd.uniform(.3, 2.5), rnd.uniform(.1, .7)
         p = {h: round(niva * (1 + sv * (math.exp(-((h % 24 - 8) ** 2) / rnd.uniform(3, 9))
@@ -543,11 +572,14 @@ def test_facit():
             midnatt = datetime.datetime(2026, 12, 22 + dag, tzinfo=TZ)
             env.globals["today_at"] = lambda: midnatt
             h0 = int(datetime.datetime(2026, 12, 22, tzinfo=TZ).timestamp() // 3600)
-            return {x["ts"] - h0: x["lage"] for x in eval(T_PLAN.render(
+            return {x["ts"] - h0: (x["lage"], x["vv"]) for x in eval(T_PLAN.render(
                 priser=[{"ts": h0 + h, "p": v} for h, v in p.items() if h >= 24 * dag - 34], prognos=[]))}
 
         idag, imorgon = plan(0), plan(1)
-        dyr = sorted(h for h, l in idag.items() if l == "dyr")
+        dyr = sorted(h for h, l in idag.items() if l[0] == "dyr")
+        vv = sorted(h for h, l in idag.items() if l[1])
+        if vv != [h for h in facit_vv(p, g) if h >= -10]:
+            FEL.append(f"Facit VV seed {seed} {g}: mall {vv}, facit {facit_vv(p, g)}")
         if dyr != [h for h in facit_block(p, g) if h >= -10]:
             FEL.append(f"Facit seed {seed} {g}: mall {dyr}, facit {facit_block(p, g)}")
         for h in range(24, 38):                 # samma prisdygn, sett före och efter midnatt
