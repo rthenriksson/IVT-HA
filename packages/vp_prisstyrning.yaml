@@ -1,5 +1,5 @@
 # =====================================================================
-#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.11
+#  VP prisstyrning – IVT via EMS-ESP (RC100) + Tibber          v2.13
 #  Fil: /config/packages/vp_prisstyrning.yaml
 #  Kräver i configuration.yaml:
 #    homeassistant:
@@ -26,7 +26,7 @@
 #    Är priserna efter blocket okända blir det inget block.
 #    Är förvärmning höjning 0 räknas bara timmarna efter.
 #    Timmarna före ett dyrt block = "forvarm" om de är minst
-#    Y % billigare. De M billigaste = varmvattentimmar, men bara om de är
+#    Y % billigare. Billigaste M h i följd = varmvattentimmar, men bara om de är
 #    minst V % under snittet (Komfort 56 °C ger sämre COP än Eko 50 °C).
 #  - Väder (första weather-entiteten, timprognos): under "kallt ute" högst
 #    2 dyra timmar i rad, under "ingen sänkning" inga dyra timmar alls, och
@@ -188,7 +188,7 @@ input_number:
     step: 5
     unit_of_measurement: "%"
     mode: box
-  vp_vv_billiga:              # förslag 3
+  vp_vv_billiga:              # förslag 2
     name: VP varmvatten billigaste timmar
     min: 0
     max: 6
@@ -342,12 +342,28 @@ template:
                 {%- set dag = alla | selectattr('ts', 'gt', max_ts - 24) | list %}
               {%- endif %}
               {%- set snitt = (dag | map(attribute='p') | sum) / (dag | count) %}
-              {%- set n_billigare = dag | selectattr('p', 'lt', t.p) | list | count %}
               {#- over = får ingå i ett dyrt block. Blockets snitt måste dessutom nå gränsen #}
               {%- set over = t.p > snitt and (t.ute is none or t.ute >= mkall) %}
               {%- set ns.l = ns.l + [{'ts': t.ts, 'h': t.h, 'b': t.b, 'p': t.p, 'snitt': snitt | round(4),
-                                      'ute': t.ute, 'over': over, 'grans': snitt + (snitt | abs) * marg, 'vv': n_billigare < M and not over and t.p <= snitt * vvm
-                                            and snitt - t.p >= D}] %}
+                                      'ute': t.ute, 'over': over, 'grans': snitt + (snitt | abs) * marg}] %}
+            {%- endfor %}
+            {#- Varmvatten: den billigaste SAMMANHÄNGANDE perioden på M timmar per prisdygn, så att
+                det blir en laddning och inte en extra kompressorstart. Lika pris -> den senaste. #}
+            {%- set vatten = namespace(l=[]) %}
+            {%- for b in ns.l | map(attribute='b') | unique if M > 0 %}
+              {%- set dag = ns.l | selectattr('b', 'eq', b) | list %}
+              {%- set bast = namespace(p=none, l=[]) %}
+              {%- for i in range([dag | count - M + 1, 0] | max) %}
+                {%- set blk = dag[i:i + M] %}
+                {%- set pm = ((blk | map(attribute='p') | sum) / M) | round(4) %}
+                {%- if blk[-1].ts == blk[0].ts + M - 1 and blk | selectattr('over') | list | count == 0
+                      and pm <= blk[0].snitt * vvm and blk[0].snitt - pm >= D
+                      and (bast.p is none or pm <= bast.p) %}
+                  {%- set bast.p = pm %}
+                  {%- set bast.l = blk | map(attribute='ts') | list %}
+                {%- endif %}
+              {%- endfor %}
+              {%- set vatten.l = vatten.l + bast.l %}
             {%- endfor %}
             {#- 1. Alla tänkbara block. v = vad blocket sparar totalt (kr per kW). Värmen köps
                 igen de n timmarna efter, eller i förvärmningstimmen före om den är billigare. #}
@@ -415,7 +431,7 @@ template:
                     and (t.ute - (fram | sum) / (fram | count)) >= X and t.p <= t.snitt %}
               {%- set lage = 'dyr' if t.dyr else ('forvarm' if lonar_sig or kyla else 'normal') %}
               {%- set ut.l = ut.l + [{'ts': t.ts, 'h': t.h, 'p': t.p, 'snitt': t.snitt, 'ute': t.ute,
-                                      'lage': lage, 'vv': t.vv}] %}
+                                      'lage': lage, 'vv': t.ts in vatten.l}] %}
             {%- endfor %}
             {{ ut.l }}
     sensor:

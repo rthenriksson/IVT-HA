@@ -352,7 +352,7 @@ views:
             grid_options: {columns: 6}
           - type: tile
             entity: input_number.vp_vv_billiga
-            name: VV-timmar · 3
+            name: VV-timmar · 2
             icon: mdi:water-boiler
             color: blue
             features: [{type: numeric-input, style: buttons}]
